@@ -1,0 +1,47 @@
+{
+  "version": 2,
+  "skills": {
+    "grill-me": {
+      "source": "mattpocock/skills",
+      "commit": "abeeaf95660ba9e8b7c753eb38f441ca707a8823",
+      "sourceType": "github",
+      "skillPath": "skills/productivity/grill-me/SKILL.md",
+      "computedHash": "ab1acb9fbd9eaee03da254abb8a8de228d1e7a07475fe959da4a5eefa34ea4b9"
+    },
+    "lucide-icons": {
+      "source": "aksuharun/skills",
+      "commit": "42cf82f1c5e0bdbc88fec16db452d21f3a8ab016",
+      "sourceType": "github",
+      "skillPath": "lucide-icons/SKILL.md",
+      "computedHash": "e7860eaad57c848030811d407058513d0e4795ff495e0bd3b52c55aee3cef52a"
+    },
+    "python-appservice-deploy": {
+      "source": "microsoft/azure-skills",
+      "commit": "7847020998043c6231929b364c35393b7cdab270",
+      "sourceType": "github",
+      "skillPath": "skills/python-appservice-deploy/SKILL.md",
+      "computedHash": "1364b523d9948b1c7967c0936abe1b2b960602eadaded16b576f73e0bf5f5a21"
+    },
+    "react-expert": {
+      "source": "reactjs/react.dev",
+      "commit": "46a54e0592729712b7640308b53268e84fdc7c9f",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/react-expert/SKILL.md",
+      "computedHash": "22db98ecf965199096f3c8d009b987a3c03c4607122a54cba80913939072cf96"
+    },
+    "typescript-advanced-types": {
+      "source": "wshobson/agents",
+      "commit": "42203085cfc5736204bf0f6d436dff7e1da0bf3f",
+      "sourceType": "github",
+      "skillPath": "plugins/javascript-typescript/skills/typescript-advanced-types/SKILL.md",
+      "computedHash": "34c5b3863fde1fc85981ac583ecaf0140471b374d0b7002ac5bc0bea2cf38b24"
+    },
+    "vercel-react-best-practices": {
+      "source": "vercel-labs/agent-skills",
+      "commit": "5a37a6329fbad3666c3207392a6a7c0110e92efb",
+      "sourceType": "github",
+      "skillPath": "skills/react-best-practices/SKILL.md",
+      "computedHash": "7991ed4fbecdac23f47c1a40c243e00a212a9e7f3604db93959b3ae11dffe299"
+    }
+  }
+}

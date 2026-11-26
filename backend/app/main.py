@@ -1,0 +1,78 @@
+import logging
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.config import settings
+from app.core.websocket import ws_manager
+from app.api.v1 import user, market, technical, signals, risk, trades, backtest, live_broker, modes, learning
+
+logging.basicConfig(
+    level=logging.INFO if settings.DEBUG else logging.WARNING,
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+)
+logger = logging.getLogger(__name__)
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    logger.info(f"Starting {settings.PROJECT_NAME} v{settings.VERSION} [{settings.ENVIRONMENT}]")
+    yield
+    logger.info("Shutting down trading backend services...")
+
+app = FastAPI(
+    title=settings.PROJECT_NAME,
+    version=settings.VERSION,
+    lifespan=lifespan,
+    docs_url="/docs",
+    redoc_url="/redoc"
+)
+
+# CORS Middleware
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.ALLOWED_ORIGINS,
+    allow_origin_regex=r"https://.*\.vercel\.app",
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Include Routers
+app.include_router(user.router, prefix=f"{settings.API_V1_STR}/users", tags=["Users & Auth"])
+app.include_router(market.router, prefix=f"{settings.API_V1_STR}/market", tags=["Market Data"])
+app.include_router(technical.router, prefix=f"{settings.API_V1_STR}/technical", tags=["Technical Analysis"])
+app.include_router(signals.router, prefix=f"{settings.API_V1_STR}/signals", tags=["AI Signals & Evaluation"])
+app.include_router(risk.router, prefix=f"{settings.API_V1_STR}/risk", tags=["Risk Management Engine"])
+app.include_router(trades.router, prefix=f"{settings.API_V1_STR}/trades", tags=["Paper & Live Trades"])
+app.include_router(backtest.router, prefix=f"{settings.API_V1_STR}/backtest", tags=["Backtesting Engine"])
+app.include_router(live_broker.router, prefix=f"{settings.API_V1_STR}/broker", tags=["Angel One Live Broker"])
+app.include_router(modes.router, prefix=f"{settings.API_V1_STR}/modes", tags=["Trading Modes & Approvals"])
+app.include_router(learning.router, prefix=f"{settings.API_V1_STR}/learning", tags=["AI Performance Learning"])
+
+@app.get("/health", tags=["Health"])
+async def health_check():
+    return {
+        "status": "healthy",
+        "service": settings.PROJECT_NAME,
+        "version": settings.VERSION,
+        "environment": settings.ENVIRONMENT
+    }
+
+@app.websocket("/ws/market")
+async def market_websocket_endpoint(websocket: WebSocket):
+    await ws_manager.connect(websocket, user_id="public")
+    try:
+        while True:
+            # Echo or receive subscriptions
+            data = await websocket.receive_text()
+            await websocket.send_json({"type": "ACK", "payload": data})
+    except WebSocketDisconnect:
+        ws_manager.disconnect(websocket, user_id="public")
+
+# Mount React production build for All-in-One single service deployment
+from pathlib import Path
+from fastapi.staticfiles import StaticFiles
+
+frontend_dist = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
+if frontend_dist.exists() and (frontend_dist / "index.html").exists():
+    app.mount("/", StaticFiles(directory=str(frontend_dist), html=True), name="static")

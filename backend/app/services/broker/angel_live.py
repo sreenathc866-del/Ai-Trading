@@ -1,0 +1,303 @@
+import logging
+import uuid
+from typing import Dict, Any, List, Optional
+from datetime import datetime, timedelta
+import pandas as pd
+import pyotp
+
+from app.config import settings
+from app.services.broker.base import BaseBroker
+from app.services.broker.instruments import NSE_STOCKS_REGISTRY
+from app.services.risk.engine import risk_engine
+from app.schemas.broker import LiveOrderRequest, LiveOrderResponse
+from app.db.firestore import record_live_order, record_audit_log
+
+logger = logging.getLogger(__name__)
+
+class AngelOneLiveBroker(BaseBroker):
+    """
+    Dedicated Angel One SmartAPI live execution module.
+    Enforces SEBI order tagging, 2FA TOTP authentication, duplicate order prevention,
+    and exchange-protective order routing.
+    """
+
+    def __init__(self):
+        self.api_key = settings.ANGEL_API_KEY
+        self.client_code = settings.ANGEL_CLIENT_CODE
+        self.password = settings.ANGEL_PASSWORD
+        self.totp_secret = settings.ANGEL_TOTP_SECRET
+        self.smart_api = None
+        self.auth_token = None
+        self.feed_token = None
+        self.refresh_token = None
+        self._connected = False
+        self.last_login_time = None
+        self.submitted_order_ids: Dict[str, Dict[str, Any]] = {}
+
+    def connect(self) -> bool:
+        """
+        Authenticates with Angel One SmartAPI using TOTP generation via pyotp.
+        """
+        if not (self.api_key and self.client_code and self.password and self.totp_secret):
+            logger.warning("Angel One credentials missing in .env. Live broker running in sandboxed execution mode.")
+            self._connected = False
+            return False
+
+        try:
+            from SmartApi import SmartConnect
+            self.smart_api = SmartConnect(api_key=self.api_key)
+            totp = pyotp.TOTP(self.totp_secret).now()
+            login_data = self.smart_api.generateSession(
+                self.client_code,
+                self.password,
+                totp
+            )
+
+            if login_data and login_data.get("status"):
+                self.auth_token = login_data["data"]["jwtToken"]
+                self.feed_token = self.smart_api.getfeedToken()
+                self.refresh_token = login_data["data"]["refreshToken"]
+                self._connected = True
+                self.last_login_time = datetime.utcnow()
+                logger.info(f"Angel One SmartAPI Live Session established for {self.client_code}")
+                return True
+            else:
+                logger.error(f"Angel One Login Failed: {login_data.get('message', 'Unknown auth error')}")
+                self._connected = False
+                return False
+
+        except Exception as e:
+            logger.error(f"Error connecting to Angel One: {e}")
+            self._connected = False
+            return False
+
+    def is_connected(self) -> bool:
+        return self._connected
+
+    def get_funds(self) -> Dict[str, Any]:
+        """
+        Retrieves real account balance & margin limits from Angel One RMS.
+        """
+        if self._connected and self.smart_api:
+            try:
+                res = self.smart_api.rmsLimit()
+                if res and res.get("status") and res.get("data"):
+                    d = res["data"]
+                    net_bal = float(d.get("net", 0.0))
+                    avail_cash = float(d.get("availablecash", net_bal))
+                    collateral = float(d.get("collateral", 0.0))
+                    m2m_unrealized = float(d.get("m2munrealized", 0.0))
+                    m2m_realized = float(d.get("m2mrealized", 0.0))
+                    utilised = float(d.get("utiliseddebits", 0.0))
+                    return {
+                        "is_live": True,
+                        "client_code": self.client_code,
+                        "available_cash": avail_cash,
+                        "net_balance": net_bal,
+                        "collateral": collateral,
+                        "m2m_unrealized": m2m_unrealized,
+                        "m2m_realized": m2m_realized,
+                        "utilised_margin": utilised,
+                        "source": "ANGEL_ONE_DEMAT",
+                        "message": "Live funds synced with Angel One Demat account."
+                    }
+            except Exception as e:
+                logger.error(f"Error fetching Angel One RMS funds: {e}")
+
+        # Fallback when Angel One is not connected (Zero fake demo accounts)
+        return {
+            "is_live": False,
+            "client_code": self.client_code or "NOT_LINKED",
+            "available_cash": 0.0,
+            "net_balance": 0.0,
+            "collateral": 0.0,
+            "m2m_unrealized": 0.0,
+            "m2m_realized": 0.0,
+            "utilised_margin": 0.0,
+            "source": "ANGEL_ONE",
+            "message": "Angel One Demat account is not linked. Enter your credentials in Risk & Broker or the balance card to view your live Demat funds."
+        }
+
+    def get_historical_data(self, symbol: str, token: str, exchange: str = "NSE", interval: str = "FIFTEEN_MINUTE", from_date: Optional[str] = None, to_date: Optional[str] = None) -> pd.DataFrame:
+        if self._connected and self.smart_api:
+            try:
+                historic_params = {
+                    "exchange": exchange,
+                    "symboltoken": token,
+                    "interval": interval,
+                    "fromdate": from_date or (datetime.now() - timedelta(days=30)).strftime("%Y-%m-%d 09:15"),
+                    "todate": to_date or datetime.now().strftime("%Y-%m-%d 15:30")
+                }
+                response = self.smart_api.getCandleData(historic_params)
+                if response and response.get("status") and response.get("data"):
+                    df = pd.DataFrame(response["data"], columns=["timestamp", "open", "high", "low", "close", "volume"])
+                    df["timestamp"] = pd.to_datetime(df["timestamp"])
+                    return df
+            except Exception as e:
+                logger.error(f"Error querying historical data: {e}")
+        return self._generate_simulated_candles(symbol, interval)
+
+    def get_quote(self, symbol: str, token: str, exchange: str = "NSE") -> Dict[str, Any]:
+        if self._connected and self.smart_api:
+            try:
+                response = self.smart_api.ltpData(exchange, symbol, token)
+                if response and response.get("status") and response.get("data"):
+                    d = response["data"]
+                    return {
+                        "symbol": symbol,
+                        "token": token,
+                        "ltp": float(d.get("ltp", 0)),
+                        "open": float(d.get("open", 0)),
+                        "high": float(d.get("high", 0)),
+                        "low": float(d.get("low", 0)),
+                        "close": float(d.get("close", 0)),
+                        "source": "ANGEL_ONE_LIVE"
+                    }
+            except Exception as e:
+                logger.error(f"Quote query error: {e}")
+
+        base_prices = {
+            "NIFTY 50": 24350.25,
+            "BANKNIFTY": 52180.60,
+            "RELIANCE": 2985.40,
+            "TCS": 4125.10,
+            "HDFCBANK": 1675.80,
+            "INFY": 1820.20,
+            "ICICIBANK": 1260.50,
+            "SBIN": 845.20
+        }
+        price = base_prices.get(symbol.upper(), 1000.0)
+        return {
+            "symbol": symbol,
+            "token": token,
+            "ltp": price,
+            "open": price * 0.995,
+            "high": price * 1.012,
+            "low": price * 0.991,
+            "close": price * 0.998,
+            "change": round(price * 0.005, 2),
+            "percent_change": 0.50,
+            "volume": 2450000,
+            "source": "SIMULATED_DEV"
+        }
+
+    def place_order(self, req: LiveOrderRequest) -> LiveOrderResponse:
+        """
+        Executes order routing to Angel One SmartAPI with pre-trade risk verification,
+        SEBI order tagging, and duplicate order prevention.
+        """
+        # Step 1: Pre-Trade Risk Verification
+        cb = risk_engine.check_circuit_breakers()
+        if not cb.can_open_new_trade:
+            reasons = "; ".join(cb.reasons)
+            raise ValueError(f"Order rejected by Risk Engine: {reasons}")
+
+        # Step 2: Prevent Duplicate Orders (Within 10 seconds for same symbol/side)
+        for ord_info in self.submitted_order_ids.values():
+            if (
+                ord_info["symbol"] == req.symbol and
+                ord_info["transaction_type"] == req.transaction_type and
+                (datetime.utcnow() - ord_info["timestamp"]).total_seconds() < 10
+            ):
+                raise ValueError(f"Duplicate order rejected: An identical order for {req.symbol} was placed within the last 10s.")
+
+        # Step 3: Format Order for Angel One API (or sandboxed sandbox fallback)
+        if self._connected and self.smart_api:
+            try:
+                order_params = {
+                    "variety": "NORMAL",
+                    "tradingsymbol": req.symbol,
+                    "symboltoken": req.token,
+                    "transactiontype": req.transaction_type.upper(),
+                    "exchange": req.exchange.upper(),
+                    "ordertype": req.order_type.upper(),
+                    "producttype": "INTRADAY" if req.product_type == "INTRADAY" else "DELIVERY",
+                    "duration": "DAY",
+                    "price": str(req.price),
+                    "triggerprice": str(req.trigger_price or 0.0),
+                    "quantity": str(req.quantity),
+                    "ordertag": req.strategy_tag or "AI_AUTO_V1" # SEBI algo tag
+                }
+
+                response = self.smart_api.placeOrder(order_params)
+                if response and response.get("status"):
+                    broker_order_id = response.get("data", {}).get("orderid", f"AO_{uuid.uuid4().hex[:8].upper()}")
+                    res = LiveOrderResponse(
+                        order_id=broker_order_id,
+                        broker="ANGEL_ONE",
+                        status="SUBMITTED",
+                        symbol=req.symbol,
+                        quantity=req.quantity,
+                        filled_quantity=0,
+                        average_price=req.price,
+                        message="Order placed successfully with exchange."
+                    )
+                    self.submitted_order_ids[broker_order_id] = {
+                        "symbol": req.symbol,
+                        "transaction_type": req.transaction_type,
+                        "timestamp": datetime.utcnow()
+                    }
+                    try:
+                        record_live_order(res.model_dump(mode="json"))
+                        record_audit_log("LIVE_ORDER_PLACED", {"order_id": broker_order_id, "symbol": req.symbol, "qty": req.quantity})
+                    except Exception as e:
+                        logger.debug(f"Firestore live order log skipped: {e}")
+                    return res
+                else:
+                    raise ValueError(f"Angel One rejected order: {response.get('message', 'Unknown broker error')}")
+            except Exception as e:
+                logger.error(f"Live broker order placement failed: {e}")
+                raise ValueError(f"Angel One API error: {str(e)}")
+
+        # Live order requires active Angel One session - no fake demo executions
+        logger.warning("Attempted live order without active Angel One session.")
+        raise ValueError("Angel One broker session is not active. Please authenticate your Demat credentials before executing live orders.")
+
+    def cancel_order(self, order_id: str) -> bool:
+        if self._connected and self.smart_api:
+            try:
+                res = self.smart_api.cancelOrder(order_id, "NORMAL")
+                return bool(res and res.get("status"))
+            except Exception as e:
+                logger.error(f"Failed to cancel order {order_id}: {e}")
+                return False
+        return True
+
+    def get_positions(self) -> List[Dict[str, Any]]:
+        if self._connected and self.smart_api:
+            try:
+                res = self.smart_api.position()
+                if res and res.get("status"):
+                    return res.get("data", [])
+            except Exception as e:
+                logger.error(f"Failed to fetch broker positions: {e}")
+        return []
+
+    def _generate_simulated_candles(self, symbol: str, interval: str) -> pd.DataFrame:
+        import numpy as np
+        quote = self.get_quote(symbol, "0")
+        base_price = quote["ltp"]
+        num_bars = 100
+        dates = pd.date_range(end=datetime.now(), periods=num_bars, freq="15min")
+        np.random.seed(hash(symbol) % (2**32))
+        returns = np.random.normal(0.0002, 0.004, num_bars)
+        price_series = base_price * np.exp(np.cumsum(returns))
+
+        records = []
+        for i in range(num_bars):
+            c = price_series[i]
+            spread = c * 0.003
+            o = c + np.random.uniform(-spread, spread)
+            h = max(o, c) + abs(np.random.uniform(0, spread))
+            l = min(o, c) - abs(np.random.uniform(0, spread))
+            records.append({
+                "timestamp": dates[i],
+                "open": round(o, 2),
+                "high": round(h, 2),
+                "low": round(l, 2),
+                "close": round(c, 2),
+                "volume": int(np.random.uniform(20000, 150000))
+            })
+        return pd.DataFrame(records)
+
+angel_live_broker = AngelOneLiveBroker()
