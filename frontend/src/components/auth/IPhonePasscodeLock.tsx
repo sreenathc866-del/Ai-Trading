@@ -1,23 +1,37 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Lock, Unlock, AlertCircle, ShieldCheck, Clipboard, Delete, RefreshCw } from 'lucide-react';
+import { Lock, Unlock, AlertCircle, ShieldCheck, RefreshCw } from 'lucide-react';
 
 interface IPhonePasscodeLockProps {
   onUnlockSuccess: (token: string) => void;
 }
 
-const KEYPAD_BUTTONS = [
-  { digit: '1', letters: '' },
-  { digit: '2', letters: 'A B C' },
-  { digit: '3', letters: 'D E F' },
-  { digit: '4', letters: 'G H I' },
-  { digit: '5', letters: 'J K L' },
-  { digit: '6', letters: 'M N O' },
-  { digit: '7', letters: 'P Q R S' },
-  { digit: '8', letters: 'T U V' },
-  { digit: '9', letters: 'W X Y Z' },
-  { digit: 'paste', letters: 'PASTE' },
-  { digit: '0', letters: '+' },
-  { digit: 'delete', letters: 'DELETE' },
+interface KeypadItem {
+  digit: string;
+  letters: string;
+  isSpecial?: boolean;
+}
+
+const KEYPAD_ROWS: KeypadItem[][] = [
+  [
+    { digit: '1', letters: '' },
+    { digit: '2', letters: 'A B C' },
+    { digit: '3', letters: 'D E F' }
+  ],
+  [
+    { digit: '4', letters: 'G H I' },
+    { digit: '5', letters: 'J K L' },
+    { digit: '6', letters: 'M N O' }
+  ],
+  [
+    { digit: '7', letters: 'P Q R S' },
+    { digit: '8', letters: 'T U V' },
+    { digit: '9', letters: 'W X Y Z' }
+  ],
+  [
+    { digit: 'PASTE', letters: '', isSpecial: true },
+    { digit: '0', letters: '+' },
+    { digit: 'DELETE', letters: '', isSpecial: true }
+  ]
 ];
 
 export const IPhonePasscodeLock: React.FC<IPhonePasscodeLockProps> = ({ onUnlockSuccess }) => {
@@ -31,7 +45,7 @@ export const IPhonePasscodeLock: React.FC<IPhonePasscodeLockProps> = ({ onUnlock
   
   const hiddenInputRef = useRef<HTMLInputElement>(null);
 
-  // Update clock every second
+  // Real-time iOS Lock Screen clock & date
   useEffect(() => {
     const updateClock = () => {
       const now = new Date();
@@ -87,22 +101,22 @@ export const IPhonePasscodeLock: React.FC<IPhonePasscodeLockProps> = ({ onUnlock
     }, 600);
   };
 
-  const handleDigitPress = (digit: string) => {
+  const handleDigitPress = (key: KeypadItem) => {
     if (isVerifying || isSuccess) return;
 
-    if (digit === 'paste') {
+    if (key.digit === 'PASTE') {
       handleClipboardPaste();
       return;
     }
 
-    if (digit === 'delete') {
+    if (key.digit === 'DELETE') {
       setPin((prev) => prev.slice(0, -1));
       setErrorMsg('');
       return;
     }
 
     if (pin.length < 6) {
-      const nextPin = pin + digit;
+      const nextPin = pin + key.digit;
       setPin(nextPin);
       setErrorMsg('');
       if (nextPin.length === 6) {
@@ -111,7 +125,7 @@ export const IPhonePasscodeLock: React.FC<IPhonePasscodeLockProps> = ({ onUnlock
     }
   };
 
-  // Fast paste on mobile/desktop via navigator.clipboard or hidden input
+  // Instant clipboard paste for mobile & desktop
   const handleClipboardPaste = async () => {
     try {
       const text = await navigator.clipboard.readText();
@@ -123,24 +137,30 @@ export const IPhonePasscodeLock: React.FC<IPhonePasscodeLockProps> = ({ onUnlock
         }
       }
     } catch {
-      // Fallback: prompt mobile keyboard/hidden input
+      // Fallback: trigger hidden input focus for mobile long-press paste
       hiddenInputRef.current?.focus();
     }
   };
 
-  // Handle physical / mobile keyboard input
+  // Physical & mobile keyboard events listener
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (isVerifying || isSuccess) return;
 
       if (e.key >= '0' && e.key <= '9') {
-        handleDigitPress(e.key);
+        if (pin.length < 6) {
+          const nextPin = pin + e.key;
+          setPin(nextPin);
+          setErrorMsg('');
+          if (nextPin.length === 6) {
+            submitPin(nextPin);
+          }
+        }
       } else if (e.key === 'Backspace') {
-        handleDigitPress('delete');
+        setPin((prev) => prev.slice(0, -1));
+        setErrorMsg('');
       } else if (e.key === 'Enter' && pin.length === 6) {
         submitPin(pin);
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
-        // Allow native paste event to bubble to hidden input
       }
     };
 
@@ -149,12 +169,18 @@ export const IPhonePasscodeLock: React.FC<IPhonePasscodeLockProps> = ({ onUnlock
   }, [pin, isVerifying, isSuccess, submitPin]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-gradient-to-br from-slate-950 via-zinc-900 to-black select-none font-sans">
-      {/* Background Ambient Glows */}
-      <div className="absolute top-1/4 -left-20 w-80 h-80 rounded-full bg-cyan-600/20 blur-[120px] pointer-events-none" />
-      <div className="absolute bottom-1/4 -right-20 w-80 h-80 rounded-full bg-emerald-600/20 blur-[120px] pointer-events-none" />
+    <div 
+      onClick={() => hiddenInputRef.current?.focus()}
+      className="fixed inset-0 z-50 flex flex-col items-center justify-between px-6 py-10 sm:py-12 select-none overflow-y-auto text-white font-[-apple-system,BlinkMacSystemFont,'SF_Pro_Display','SF_Pro_Text','Segoe_UI',Roboto,sans-serif]"
+      style={{
+        background: 'linear-gradient(175deg, #182848 0%, #1a365d 25%, #0f2038 55%, #08111e 100%)'
+      }}
+    >
+      {/* Background Soft iOS Frosted Aura */}
+      <div className="absolute top-[18%] w-96 h-96 rounded-full bg-blue-400/15 blur-[120px] pointer-events-none" />
+      <div className="absolute bottom-[20%] w-80 h-80 rounded-full bg-indigo-500/10 blur-[100px] pointer-events-none" />
 
-      {/* Hidden input for mobile keyboard & long-press paste */}
+      {/* Hidden input to support mobile native long-press paste & fast soft keyboard */}
       <input
         ref={hiddenInputRef}
         type="text"
@@ -176,157 +202,137 @@ export const IPhonePasscodeLock: React.FC<IPhonePasscodeLockProps> = ({ onUnlock
         aria-hidden="true"
       />
 
-      {/* Main Glassmorphic Container */}
-      <div
-        onClick={() => hiddenInputRef.current?.focus()}
-        className="relative w-full max-w-sm sm:max-w-md mx-auto px-6 py-8 flex flex-col items-center justify-between min-h-screen sm:min-h-0 sm:h-[840px] sm:rounded-3xl sm:border sm:border-white/10 sm:backdrop-blur-2xl sm:bg-white/[0.04] sm:shadow-[0_20px_50px_rgba(0,0,0,0.8)]"
-      >
-        {/* iOS Status & Padlock Header */}
-        <div className="w-full flex flex-col items-center pt-4 sm:pt-2">
-          <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/5 border border-white/10 backdrop-blur-md mb-4 text-xs font-medium text-slate-300">
-            {isSuccess ? (
-              <Unlock className="w-3.5 h-3.5 text-emerald-400 animate-pulse" />
-            ) : (
-              <Lock className="w-3.5 h-3.5 text-cyan-400" />
-            )}
-            <span>{isSuccess ? 'Terminal Unlocked' : 'AI Trading Security'}</span>
-          </div>
-
-          <div className="text-center">
-            <h1 className="text-5xl sm:text-6xl font-light tracking-tight text-white/95">
-              {currentTime || '00:00'}
-            </h1>
-            <p className="text-sm font-medium text-slate-400 mt-1">
-              {currentDate || 'Loading...'}
-            </p>
-          </div>
+      {/* Top Section: iOS Lock Icon, Time & Date */}
+      <div className="w-full flex flex-col items-center pt-2 sm:pt-4">
+        {/* iOS Lock Glyph */}
+        <div className="mb-3">
+          {isSuccess ? (
+            <Unlock className="w-7 h-7 text-white stroke-[2.2] animate-bounce" />
+          ) : (
+            <Lock className="w-7 h-7 text-white/90 stroke-[2.2]" />
+          )}
         </div>
 
-        {/* Passcode Instruction & Dots Indicator */}
-        <div className="w-full flex flex-col items-center my-6">
-          <p className="text-sm tracking-wide text-slate-300 mb-6 font-medium">
-            Enter Passcode
-          </p>
+        {/* Time (Authentic iOS Lock screen style) */}
+        <h1 className="text-5xl sm:text-6xl font-extralight tracking-tight text-white/95 leading-none">
+          {currentTime || '21:14'}
+        </h1>
 
-          {/* 6 iOS Glass Passcode Dots */}
-          <div
-            className={`flex items-center gap-5 transition-transform duration-200 ${
-              isShaking ? 'animate-bounce text-red-500' : ''
-            }`}
-          >
-            {[0, 1, 2, 3, 4, 5].map((index) => {
-              const isFilled = index < pin.length;
-              return (
-                <div
-                  key={index}
-                  className={`relative w-4 h-4 rounded-full border transition-all duration-200 ${
-                    isSuccess
-                      ? 'bg-emerald-400 border-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.8)] scale-110'
-                      : isFilled
-                      ? 'bg-white border-white shadow-[0_0_10px_rgba(255,255,255,0.7)] scale-105'
-                      : 'border-white/30 bg-white/5'
-                  }`}
-                />
-              );
-            })}
-          </div>
+        {/* Date */}
+        <p className="text-sm sm:text-base font-normal text-white/80 mt-2">
+          {currentDate || 'Saturday, November 28'}
+        </p>
+      </div>
 
-          {/* Status / Error Message */}
-          <div className="h-6 mt-4 flex items-center justify-center text-center">
-            {isVerifying && (
-              <span className="flex items-center gap-1.5 text-xs text-cyan-400 animate-pulse">
-                <RefreshCw className="w-3 h-3 animate-spin" /> Verifying Passcode...
-              </span>
-            )}
-            {errorMsg && !isVerifying && (
-              <span className="flex items-center gap-1 text-xs text-rose-400 font-medium px-2 py-0.5 rounded bg-rose-950/40 border border-rose-800/50">
-                <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" /> {errorMsg}
-              </span>
-            )}
-          </div>
-        </div>
+      {/* Middle Section: "Enter Passcode" & 6 iOS Circles */}
+      <div className="w-full flex flex-col items-center my-auto py-6">
+        <p className="text-[17px] font-normal tracking-tight text-white/90 mb-5">
+          Enter Passcode
+        </p>
 
-        {/* Circular iPhone Keypad */}
-        <div className="w-full max-w-[290px] grid grid-cols-3 gap-x-5 gap-y-4 mb-4">
-          {KEYPAD_BUTTONS.map((btn, idx) => {
-            const isPaste = btn.digit === 'paste';
-            const isDelete = btn.digit === 'delete';
-
-            if (isPaste) {
-              return (
-                <button
-                  key={idx}
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleDigitPress('paste');
-                  }}
-                  className="flex flex-col items-center justify-center w-18 h-18 sm:w-20 sm:h-20 rounded-full text-slate-300 hover:text-white bg-white/[0.05] hover:bg-white/[0.12] active:bg-white/[0.22] backdrop-blur-xl border border-white/10 active:scale-95 transition-all touch-manipulation cursor-pointer"
-                  title="Paste Passcode"
-                >
-                  <Clipboard className="w-5 h-5 text-cyan-400" />
-                  <span className="text-[9px] uppercase tracking-wider font-semibold text-cyan-300 mt-1">
-                    Paste
-                  </span>
-                </button>
-              );
-            }
-
-            if (isDelete) {
-              return (
-                <button
-                  key={idx}
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleDigitPress('delete');
-                  }}
-                  disabled={pin.length === 0}
-                  className={`flex flex-col items-center justify-center w-18 h-18 sm:w-20 sm:h-20 rounded-full backdrop-blur-xl border border-white/10 active:scale-95 transition-all touch-manipulation cursor-pointer ${
-                    pin.length === 0
-                      ? 'opacity-30 cursor-not-allowed bg-transparent border-transparent'
-                      : 'text-slate-300 hover:text-white bg-white/[0.05] hover:bg-white/[0.12] active:bg-white/[0.22]'
-                  }`}
-                  title="Delete"
-                >
-                  <Delete className="w-5 h-5 text-rose-400" />
-                  <span className="text-[9px] uppercase tracking-wider font-semibold text-rose-300 mt-1">
-                    Delete
-                  </span>
-                </button>
-              );
-            }
-
+        {/* 6 Passcode Circles - authentic iOS style */}
+        <div
+          className={`flex items-center gap-4 sm:gap-5 transition-transform duration-200 ${
+            isShaking ? 'animate-[shake_0.5s_ease-in-out]' : ''
+          }`}
+        >
+          {[0, 1, 2, 3, 4, 5].map((idx) => {
+            const isFilled = idx < pin.length;
             return (
-              <button
+              <div
                 key={idx}
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleDigitPress(btn.digit);
-                }}
-                className="flex flex-col items-center justify-center w-18 h-18 sm:w-20 sm:h-20 rounded-full bg-white/[0.08] hover:bg-white/[0.16] active:bg-white/[0.28] backdrop-blur-2xl border border-white/15 text-white active:scale-95 transition-all touch-manipulation cursor-pointer shadow-[inset_0_1px_1px_rgba(255,255,255,0.2)]"
-              >
-                <span className="text-2xl sm:text-3xl font-light leading-none">
-                  {btn.digit}
-                </span>
-                {btn.letters ? (
-                  <span className="text-[8px] sm:text-[9px] font-semibold tracking-widest text-slate-400 mt-0.5 leading-none">
-                    {btn.letters}
-                  </span>
-                ) : (
-                  <span className="h-[9px]" />
-                )}
-              </button>
+                className={`w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full transition-all duration-150 ${
+                  isSuccess
+                    ? 'bg-white shadow-[0_0_12px_rgba(255,255,255,0.9)] scale-110'
+                    : isFilled
+                    ? 'bg-white shadow-[0_0_10px_rgba(255,255,255,0.7)]'
+                    : 'border-[1.5px] border-white/60 bg-transparent'
+                }`}
+              />
             );
           })}
         </div>
 
-        {/* Security Badge Footer */}
-        <div className="w-full flex items-center justify-center gap-2 pt-2 text-xs text-slate-500 font-medium">
-          <ShieldCheck className="w-4 h-4 text-emerald-500/80" />
-          <span>Constant-Time HMAC-SHA256 Protected</span>
+        {/* Dynamic Verification / Error Notice */}
+        <div className="h-6 mt-4 flex items-center justify-center text-center">
+          {isVerifying && (
+            <span className="flex items-center gap-1.5 text-xs text-white/90 font-medium">
+              <RefreshCw className="w-3.5 h-3.5 animate-spin" /> Verifying...
+            </span>
+          )}
+          {errorMsg && !isVerifying && (
+            <span className="flex items-center gap-1 text-xs text-rose-300 font-medium px-2.5 py-1 rounded-full bg-rose-950/60 border border-rose-500/30 backdrop-blur-md">
+              <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" /> {errorMsg}
+            </span>
+          )}
         </div>
+      </div>
+
+      {/* Keypad Section: Perfectly circular iOS frosted glass buttons */}
+      <div className="w-full max-w-[320px] sm:max-w-[340px] flex flex-col items-center gap-y-4 sm:gap-y-5 pb-4">
+        {KEYPAD_ROWS.map((row, rowIdx) => (
+          <div key={rowIdx} className="w-full flex items-center justify-between px-1">
+            {row.map((item, colIdx) => {
+              if (item.isSpecial) {
+                const isDelete = item.digit === 'DELETE';
+                const isPaste = item.digit === 'PASTE';
+
+                return (
+                  <button
+                    key={colIdx}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleDigitPress(item);
+                    }}
+                    className={`w-[75px] h-[75px] sm:w-[80px] sm:h-[80px] rounded-full flex flex-col items-center justify-center text-[15px] sm:text-[16px] font-normal tracking-wide transition-all duration-150 touch-manipulation cursor-pointer ${
+                      isDelete
+                        ? pin.length === 0
+                          ? 'opacity-0 pointer-events-none'
+                          : 'text-white/90 hover:text-white active:opacity-50'
+                        : isPaste
+                        ? 'text-white/80 hover:text-white active:opacity-50'
+                        : 'text-white/80'
+                    }`}
+                  >
+                    <span>{item.digit === 'PASTE' ? 'Paste' : 'Delete'}</span>
+                  </button>
+                );
+              }
+
+              return (
+                <button
+                  key={colIdx}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleDigitPress(item);
+                  }}
+                  className="w-[75px] h-[75px] sm:w-[80px] sm:h-[80px] rounded-full flex flex-col items-center justify-center bg-white/[0.18] hover:bg-white/[0.28] active:bg-white/[0.45] active:scale-95 text-white backdrop-blur-2xl border border-white/20 transition-all duration-150 touch-manipulation cursor-pointer shadow-[0_4px_16px_rgba(0,0,0,0.15)]"
+                >
+                  <span className="text-3xl sm:text-4xl font-light leading-none -mt-0.5">
+                    {item.digit}
+                  </span>
+                  {item.letters ? (
+                    <span className="text-[9px] sm:text-[10px] font-semibold tracking-[0.16em] text-white/80 mt-0.5 uppercase leading-none">
+                      {item.letters}
+                    </span>
+                  ) : item.digit === '0' ? (
+                    <span className="text-[12px] font-light text-white/70 leading-none mt-0.5">+</span>
+                  ) : (
+                    <span className="h-[9px]" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+
+      {/* Subtle Security Badge Footer */}
+      <div className="w-full flex items-center justify-center gap-1.5 pt-2 text-[11px] text-white/40 font-normal">
+        <ShieldCheck className="w-3.5 h-3.5 text-white/40" />
+        <span>End-to-End HMAC Encrypted Terminal</span>
       </div>
     </div>
   );
