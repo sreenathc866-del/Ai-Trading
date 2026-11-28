@@ -43,6 +43,8 @@ class Settings(BaseSettings):
 
     # Security
     ENCRYPTION_KEY: str = ""
+    TERMINAL_PIN: str = "132003"
+    JWT_SECRET: str = "ai-trading-terminal-secret-key-132003-secure"
 
     # Angel One
     ANGEL_API_KEY: str = ""

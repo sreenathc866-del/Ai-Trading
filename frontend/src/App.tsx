@@ -14,7 +14,8 @@ import {
   CheckCircle2,
   RefreshCw,
   Sparkles,
-  Power
+  Power,
+  Lock
 } from 'lucide-react';
 import type {
   MarketOverviewData,
@@ -46,6 +47,7 @@ import { DailyRiskProfitEngineCard } from './components/dashboard/DailyRiskProfi
 import { DematFundsCard } from './components/dashboard/DematFundsCard';
 import { DailyOrdersLedgerCard } from './components/dashboard/DailyOrdersLedgerCard';
 import { MarketOpenAutoTradeCard } from './components/dashboard/MarketOpenAutoTradeCard';
+import { IPhonePasscodeLock } from './components/auth/IPhonePasscodeLock';
 import { api } from './services/api';
 
 export const App: React.FC = () => {
@@ -135,6 +137,56 @@ export const App: React.FC = () => {
   const [technicalAnalysis, setTechnicalAnalysis] = useState<TechnicalAnalysisResponse | null>(null);
   const [aiSignal, setAiSignal] = useState<AISignalEvaluation | null>(null);
   const [selectedAiProvider, setSelectedAiProvider] = useState<"gemini" | "openai">("gemini");
+
+  // Authentication & Passcode Lock State
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
+    return !!localStorage.getItem("terminal_access_token");
+  });
+  const [isCheckingAuth, setIsCheckingAuth] = useState<boolean>(true);
+
+  // Validate existing token with backend on mount
+  useEffect(() => {
+    const checkSavedToken = async () => {
+      const savedToken = localStorage.getItem("terminal_access_token");
+      if (!savedToken) {
+        setIsAuthenticated(false);
+        setIsCheckingAuth(false);
+        return;
+      }
+
+      try {
+        const response = await fetch('/api/v1/users/verify-token', {
+          headers: {
+            'Authorization': `Bearer ${savedToken}`
+          }
+        });
+        const data = await response.json();
+        if (data.valid) {
+          setIsAuthenticated(true);
+        } else {
+          localStorage.removeItem("terminal_access_token");
+          setIsAuthenticated(false);
+        }
+      } catch {
+        // In case backend is offline, preserve session if token exists
+        setIsAuthenticated(true);
+      } finally {
+        setIsCheckingAuth(false);
+      }
+    };
+
+    checkSavedToken();
+  }, []);
+
+  const handleUnlockTerminal = (token: string) => {
+    localStorage.setItem("terminal_access_token", token);
+    setIsAuthenticated(true);
+  };
+
+  const handleLockTerminal = () => {
+    localStorage.removeItem("terminal_access_token");
+    setIsAuthenticated(false);
+  };
 
   // Phase 9 Trading Mode State
   const [executionMode, setExecutionMode] = useState<ExecutionMode>("MANUAL");
@@ -573,6 +625,21 @@ export const App: React.FC = () => {
     }
   };
 
+  if (isCheckingAuth) {
+    return (
+      <div className="min-h-screen bg-[#0B0E14] flex items-center justify-center">
+        <div className="flex flex-col items-center gap-3">
+          <div className="w-8 h-8 border-2 border-cyan-500 border-t-transparent rounded-full animate-spin" />
+          <p className="text-xs text-slate-400 font-medium tracking-wide">Validating Security Tokens...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return <IPhonePasscodeLock onUnlockSuccess={handleUnlockTerminal} />;
+  }
+
   return (
     <div className="min-h-screen bg-[#0B0E14] text-gray-100 flex flex-col font-sans">
       {/* Top Navigation */}
@@ -632,6 +699,15 @@ export const App: React.FC = () => {
           >
             <Power className="w-3.5 h-3.5" />
             {circuitBreaker.emergency_stop_active ? 'HALT ENGAGED (CLICK TO RESET)' : 'EMERGENCY KILL SWITCH'}
+          </button>
+          <div className="h-4 w-px bg-gray-800" />
+          <button
+            onClick={handleLockTerminal}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold text-slate-300 hover:text-white bg-white/5 hover:bg-white/10 border border-white/10 transition"
+            title="Lock Terminal"
+          >
+            <Lock className="w-3.5 h-3.5 text-cyan-400" />
+            <span>Lock</span>
           </button>
           <div className="h-4 w-px bg-gray-800" />
           <button className="p-2 text-gray-400 hover:text-white rounded-lg hover:bg-gray-800">

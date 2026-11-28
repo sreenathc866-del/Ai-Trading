@@ -1,8 +1,44 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request, HTTPException
+from pydantic import BaseModel, Field
 from app.core.auth import get_current_user
+from app.core.pin_security import verify_terminal_pin, verify_session_token
 from app.schemas.user import RiskSettings
 
 router = APIRouter()
+
+class PinVerificationRequest(BaseModel):
+    pin: str = Field(..., min_length=4, max_length=12, description="Terminal Access PIN")
+
+@router.post("/verify-pin")
+async def verify_pin_endpoint(req: PinVerificationRequest, request: Request):
+    client_ip = request.client.host if request.client else "127.0.0.1"
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        client_ip = forwarded.split(",")[0].strip()
+
+    is_valid, message, token = verify_terminal_pin(req.pin, client_ip)
+    if not is_valid:
+        raise HTTPException(status_code=401, detail=message)
+    
+    return {
+        "success": True,
+        "message": message,
+        "token": token
+    }
+
+@router.get("/verify-token")
+async def verify_token_endpoint(request: Request):
+    auth_header = request.headers.get("authorization", "")
+    token = ""
+    if auth_header.startswith("Bearer "):
+        token = auth_header[7:].strip()
+    elif auth_header.startswith("bearer "):
+        token = auth_header[7:].strip()
+    
+    is_valid = verify_session_token(token)
+    return {
+        "valid": is_valid
+    }
 
 @router.get("/me")
 async def get_my_profile(current_user: dict = Depends(get_current_user)):
