@@ -34,19 +34,25 @@ class AngelOneLiveBroker(BaseBroker):
         self.last_login_time = None
         self.submitted_order_ids: Dict[str, Dict[str, Any]] = {}
 
-    def connect(self) -> bool:
+    def connect(self) -> tuple[bool, str]:
         """
         Authenticates with Angel One SmartAPI using TOTP generation via pyotp.
+        Returns: (success: bool, message: str)
         """
         if not (self.api_key and self.client_code and self.password and self.totp_secret):
-            logger.warning("Angel One credentials missing in .env. Live broker running in sandboxed execution mode.")
+            msg = "Angel One credentials missing. Please provide API Key, Client Code, MPIN and TOTP Secret."
+            logger.warning(msg)
             self._connected = False
-            return False
+            return False, msg
 
         try:
+            # Clean and validate TOTP secret key
+            cleaned_totp_secret = self.totp_secret.replace(" ", "").upper()
+            totp = pyotp.TOTP(cleaned_totp_secret).now()
+
             from SmartApi import SmartConnect
             self.smart_api = SmartConnect(api_key=self.api_key)
-            totp = pyotp.TOTP(self.totp_secret).now()
+
             login_data = self.smart_api.generateSession(
                 self.client_code,
                 self.password,
@@ -60,16 +66,18 @@ class AngelOneLiveBroker(BaseBroker):
                 self._connected = True
                 self.last_login_time = datetime.utcnow()
                 logger.info(f"Angel One SmartAPI Live Session established for {self.client_code}")
-                return True
+                return True, "Connected to Angel One SmartAPI successfully."
             else:
-                logger.error(f"Angel One Login Failed: {login_data.get('message', 'Unknown auth error')}")
+                err_msg = login_data.get("message") or login_data.get("errorcode") or "Angel One authentication failed. Check Client ID, MPIN or TOTP."
+                logger.error(f"Angel One Login Failed: {err_msg}")
                 self._connected = False
-                return False
+                return False, err_msg
 
         except Exception as e:
-            logger.error(f"Error connecting to Angel One: {e}")
+            err_str = str(e)
+            logger.error(f"Error connecting to Angel One: {err_str}")
             self._connected = False
-            return False
+            return False, f"Angel One Connection Error: {err_str}"
 
     def is_connected(self) -> bool:
         return self._connected

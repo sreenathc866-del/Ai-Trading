@@ -46,13 +46,12 @@ async def configure_broker(creds: BrokerCredentialsUpdate):
         content = re.sub(r'ANGEL_TOTP_SECRET=".*?"', f'ANGEL_TOTP_SECRET="{settings.ANGEL_TOTP_SECRET}"', content)
         env_path.write_text(content, encoding="utf-8")
 
-    success = angel_live_broker.connect()
-    angel_broker.connect()
+    success, message = angel_live_broker.connect()
     return {
-        "status": "AUTHENTICATED" if success else "CREDENTIALS_SAVED",
+        "status": "AUTHENTICATED" if success else "CREDENTIALS_FAILED",
         "client_code": settings.ANGEL_CLIENT_CODE,
         "is_authenticated": success,
-        "message": "Connected to Angel One SmartAPI." if success else "Credentials saved. Login verification pending or TOTP mismatch."
+        "message": message
     }
 
 @router.get("/funds")
@@ -82,11 +81,11 @@ async def connect_broker():
     """
     Attempts TOTP session login to Angel One SmartAPI.
     """
-    success = angel_live_broker.connect()
+    success, message = angel_live_broker.connect()
     if not success:
         return {
             "status": "NOT_CONNECTED",
-            "message": "Angel One API credentials unconfigured or invalid. Please configure your Client Code and API Key in settings."
+            "message": message
         }
     return {
         "status": "AUTHENTICATED",
