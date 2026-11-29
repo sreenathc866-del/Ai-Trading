@@ -19,10 +19,10 @@ import type {
 // fallback to relative '/api/v1' instead of localhost:8000
 const BASE_URL = import.meta.env.VITE_BACKEND_API_URL || (typeof window !== 'undefined' && window.location.origin ? `${window.location.origin}/api/v1` : 'http://localhost:8000/api/v1');
 
-async function fetchJson<T>(url: string, options?: RequestInit, fallback?: T): Promise<T> {
+async function fetchJson<T>(url: string, options?: RequestInit, fallback?: T, timeoutMs: number = 25000): Promise<T> {
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 6000);
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
     const res = await fetch(url, {
       ...options,
       signal: controller.signal,
@@ -34,13 +34,17 @@ async function fetchJson<T>(url: string, options?: RequestInit, fallback?: T): P
     clearTimeout(timeoutId);
 
     if (!res.ok) {
-      throw new Error(`API ${res.status}: ${res.statusText}`);
+      const errBody = await res.json().catch(() => null);
+      throw new Error(errBody?.detail || `API ${res.status}: ${res.statusText}`);
     }
     return (await res.json()) as T;
-  } catch (error) {
+  } catch (error: any) {
     console.warn(`Fetch error for ${url}:`, error);
     if (fallback !== undefined) {
       return fallback;
+    }
+    if (error?.name === 'AbortError' || error?.message?.includes('aborted')) {
+      throw new Error('Connection timed out while contacting Angel One servers. Please try again.');
     }
     throw error;
   }
