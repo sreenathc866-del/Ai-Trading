@@ -138,53 +138,20 @@ export const App: React.FC = () => {
   const [aiSignal, setAiSignal] = useState<AISignalEvaluation | null>(null);
   const [selectedAiProvider, setSelectedAiProvider] = useState<"gemini" | "openai">("gemini");
 
-  // Authentication & Passcode Lock State
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
-    return !!localStorage.getItem("terminal_access_token");
-  });
-  const [isCheckingAuth, setIsCheckingAuth] = useState<boolean>(true);
+  // Authentication & Passcode Lock State (Always requires PIN entry every time the app opens/refreshes)
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
 
-  // Validate existing token with backend on mount
+  // Clear any previously persisted tokens so every visit prompts for the passcode
   useEffect(() => {
-    const checkSavedToken = async () => {
-      const savedToken = localStorage.getItem("terminal_access_token");
-      if (!savedToken) {
-        setIsAuthenticated(false);
-        setIsCheckingAuth(false);
-        return;
-      }
-
-      try {
-        const response = await fetch('/api/v1/users/verify-token', {
-          headers: {
-            'Authorization': `Bearer ${savedToken}`
-          }
-        });
-        const data = await response.json();
-        if (data.valid) {
-          setIsAuthenticated(true);
-        } else {
-          localStorage.removeItem("terminal_access_token");
-          setIsAuthenticated(false);
-        }
-      } catch {
-        // In case backend is offline, preserve session if token exists
-        setIsAuthenticated(true);
-      } finally {
-        setIsCheckingAuth(false);
-      }
-    };
-
-    checkSavedToken();
+    localStorage.removeItem("terminal_access_token");
+    sessionStorage.removeItem("terminal_access_token");
   }, []);
 
-  const handleUnlockTerminal = (token: string) => {
-    localStorage.setItem("terminal_access_token", token);
+  const handleUnlockTerminal = (_token: string) => {
     setIsAuthenticated(true);
   };
 
   const handleLockTerminal = () => {
-    localStorage.removeItem("terminal_access_token");
     setIsAuthenticated(false);
   };
 
@@ -624,17 +591,6 @@ export const App: React.FC = () => {
       setIsScanning(false);
     }
   };
-
-  if (isCheckingAuth) {
-    return (
-      <div className="min-h-screen bg-[#0B0E14] flex items-center justify-center">
-        <div className="flex flex-col items-center gap-3">
-          <div className="w-8 h-8 border-2 border-cyan-500 border-t-transparent rounded-full animate-spin" />
-          <p className="text-xs text-slate-400 font-medium tracking-wide">Validating Security Tokens...</p>
-        </div>
-      </div>
-    );
-  }
 
   if (!isAuthenticated) {
     return <IPhonePasscodeLock onUnlockSuccess={handleUnlockTerminal} />;
