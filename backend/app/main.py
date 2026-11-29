@@ -16,6 +16,20 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info(f"Starting {settings.PROJECT_NAME} v{settings.VERSION} [{settings.ENVIRONMENT}]")
+    
+    # Auto-initialize Angel One session on startup if credentials exist in Environment
+    if settings.ANGEL_API_KEY and settings.ANGEL_CLIENT_CODE:
+        try:
+            from app.services.broker.angel_live import angel_live_broker
+            angel_live_broker.api_key = settings.ANGEL_API_KEY
+            angel_live_broker.client_code = settings.ANGEL_CLIENT_CODE
+            angel_live_broker.password = settings.ANGEL_PASSWORD
+            angel_live_broker.totp_secret = settings.ANGEL_TOTP_SECRET
+            success, msg = angel_live_broker.connect()
+            logger.info(f"Startup Angel One session initialization: {msg}")
+        except Exception as e:
+            logger.warning(f"Startup Angel One session check: {e}")
+            
     yield
     logger.info("Shutting down trading backend services...")
 
