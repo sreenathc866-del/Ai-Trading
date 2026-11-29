@@ -15,7 +15,9 @@ import type {
   AIHistoricalLearningReport
 } from '../types';
 
-const BASE_URL = import.meta.env.VITE_BACKEND_API_URL || 'http://localhost:8000/api/v1';
+// In production (e.g. Render where frontend and backend are served together),
+// fallback to relative '/api/v1' instead of localhost:8000
+const BASE_URL = import.meta.env.VITE_BACKEND_API_URL || (typeof window !== 'undefined' && window.location.origin ? `${window.location.origin}/api/v1` : 'http://localhost:8000/api/v1');
 
 async function fetchJson<T>(url: string, options?: RequestInit, fallback?: T): Promise<T> {
   try {
