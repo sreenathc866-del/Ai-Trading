@@ -85,6 +85,8 @@ class AngelOneLiveBroker(BaseBroker):
             return False, f"Angel One Connection Error: {err_str}"
 
     def is_connected(self) -> bool:
+        if not self._connected and (settings.get_angel_api_key() and settings.get_angel_client_code()):
+            self.connect()
         return self._connected
 
     def get_funds(self) -> Dict[str, Any]:

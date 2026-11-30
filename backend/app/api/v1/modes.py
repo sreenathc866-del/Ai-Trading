@@ -176,7 +176,7 @@ async def trigger_market_open_auto_trade(req: Optional[AutoTradeTriggerRequest] 
                                 token=str(meta.get("token", "")),
                                 exchange=meta.get("exchange", "NSE"),
                                 transaction_type=eval_res.signal,
-                                order_type="LIMIT",
+                                order_type="MARKET",
                                 product_type="INTRADAY",
                                 price=eval_res.entry_price,
                                 quantity=sizing.quantity,
