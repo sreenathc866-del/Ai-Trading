@@ -1033,9 +1033,11 @@ export const App: React.FC = () => {
                       <Sparkles className="w-3.5 h-3.5 text-blue-400 ml-1" />
                       <button
                         onClick={() => setSelectedAiProvider("gemini")}
-                        className={`px-2 py-0.5 rounded font-medium transition ${selectedAiProvider === "gemini" ? 'bg-blue-600 text-white' : 'text-gray-400 hover:text-gray-200'}`}
+                        className={`px-2.5 py-0.5 rounded font-medium transition flex items-center gap-1 ${selectedAiProvider === "gemini" ? 'bg-blue-600 text-white shadow-sm' : 'text-gray-400 hover:text-gray-200'}`}
+                        title="Gemini 2.5 Flash: Ultra-fast quantitative evaluation and signal confluence"
                       >
-                        Gemini 1.5
+                        <span>Gemini 2.5 Flash</span>
+                        <span className="text-[9px] bg-emerald-500/20 text-emerald-300 px-1 rounded uppercase font-bold">Fast</span>
                       </button>
                       <button
                         onClick={() => setSelectedAiProvider("openai")}
