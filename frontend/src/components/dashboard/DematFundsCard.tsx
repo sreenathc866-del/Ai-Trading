@@ -10,7 +10,8 @@ import {
   CheckCircle2, 
   AlertCircle,
   ChevronDown,
-  ChevronUp
+  ChevronUp,
+  Zap
 } from 'lucide-react';
 import { api } from '../../services/api';
 
@@ -44,6 +45,12 @@ export const DematFundsCard: React.FC<DematFundsProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [connectMessage, setConnectMessage] = useState<string | null>(null);
   const [connectSuccess, setConnectSuccess] = useState<boolean | null>(null);
+
+  React.useEffect(() => {
+    if (funds.is_live && funds.client_code && funds.client_code !== 'NOT_LINKED') {
+      setShowConnectForm(false);
+    }
+  }, [funds.is_live, funds.client_code]);
 
   const handleLinkDematAccount = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -192,18 +199,16 @@ export const DematFundsCard: React.FC<DematFundsProps> = ({
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Account MPIN / Password"
-                required
                 className="w-full bg-[#151922] border border-[#232936] rounded-lg px-3 py-2 text-white font-mono text-xs focus:border-blue-500 outline-none"
               />
             </div>
             <div>
-              <label className="text-gray-400 text-[11px] block mb-1">TOTP Secret Key *</label>
+              <label className="text-gray-400 text-[11px] block mb-1">TOTP Secret Key</label>
               <input
                 type="password"
                 value={totpSecret}
                 onChange={(e) => setTotpSecret(e.target.value)}
                 placeholder="Authenticator TOTP secret key"
-                required
                 className="w-full bg-[#151922] border border-[#232936] rounded-lg px-3 py-2 text-white font-mono text-xs focus:border-blue-500 outline-none"
               />
             </div>
@@ -216,14 +221,45 @@ export const DematFundsCard: React.FC<DematFundsProps> = ({
                 smartapi.angelbroking.com
               </a>
             </p>
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white transition disabled:opacity-50 shadow-md shadow-blue-600/30"
-            >
-              <Key className="w-3.5 h-3.5" />
-              {isSubmitting ? 'Verifying with Angel One...' : 'Authenticate & Link Demat'}
-            </button>
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={async () => {
+                  setIsSubmitting(true);
+                  setConnectMessage(null);
+                  try {
+                    const res = await api.connectBroker();
+                    if (res.status === 'AUTHENTICATED') {
+                      setConnectSuccess(true);
+                      setConnectMessage("Demat session connected successfully!");
+                      setShowConnectForm(false);
+                      onRefresh();
+                    } else {
+                      setConnectSuccess(false);
+                      setConnectMessage(res.message || "Failed to authenticate.");
+                    }
+                  } catch (err: any) {
+                    setConnectSuccess(false);
+                    setConnectMessage(err?.message || "Failed to connect to Angel One.");
+                  } finally {
+                    setIsSubmitting(false);
+                  }
+                }}
+                className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600/20 text-emerald-300 hover:bg-emerald-600/30 border border-emerald-500/30 text-xs font-bold transition disabled:opacity-50"
+              >
+                <Zap className="w-3.5 h-3.5" />
+                Auto-Connect Saved Credentials
+              </button>
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className="flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white transition disabled:opacity-50 shadow-md shadow-blue-600/30"
+              >
+                <Key className="w-3.5 h-3.5" />
+                {isSubmitting ? 'Verifying with Angel One...' : 'Authenticate & Link Demat'}
+              </button>
+            </div>
           </div>
 
           {connectMessage && (

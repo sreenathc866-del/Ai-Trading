@@ -33,6 +33,7 @@ class AngelOneLiveBroker(BaseBroker):
         self._connected = False
         self.last_login_time = None
         self.submitted_order_ids: Dict[str, Dict[str, Any]] = {}
+        self._last_funds: Optional[Dict[str, Any]] = None
 
     def connect(self) -> tuple[bool, str]:
         """
@@ -108,7 +109,7 @@ class AngelOneLiveBroker(BaseBroker):
                     m2m_unrealized = float(d.get("m2munrealized", 0.0))
                     m2m_realized = float(d.get("m2mrealized", 0.0))
                     utilised = float(d.get("utiliseddebits", 0.0))
-                    return {
+                    self._last_funds = {
                         "is_live": True,
                         "client_code": self.client_code,
                         "available_cash": avail_cash,
@@ -120,8 +121,59 @@ class AngelOneLiveBroker(BaseBroker):
                         "source": "ANGEL_ONE_DEMAT",
                         "message": "Live funds synced with Angel One Demat account."
                     }
+                    return self._last_funds
+                else:
+                    # Session token may have expired, force reconnect once
+                    logger.warning("Angel One RMS query returned invalid status. Attempting re-authentication...")
+                    self._connected = False
+                    success, _ = self.connect()
+                    if success and self.smart_api:
+                        res2 = self.smart_api.rmsLimit()
+                        if res2 and res2.get("status") and res2.get("data"):
+                            d = res2["data"]
+                            net_bal = float(d.get("net", 0.0))
+                            avail_cash = float(d.get("availablecash", net_bal))
+                            self._last_funds = {
+                                "is_live": True,
+                                "client_code": self.client_code,
+                                "available_cash": avail_cash,
+                                "net_balance": net_bal,
+                                "collateral": float(d.get("collateral", 0.0)),
+                                "m2m_unrealized": float(d.get("m2munrealized", 0.0)),
+                                "m2m_realized": float(d.get("m2mrealized", 0.0)),
+                                "utilised_margin": float(d.get("utiliseddebits", 0.0)),
+                                "source": "ANGEL_ONE_DEMAT",
+                                "message": "Live funds synced with Angel One Demat account."
+                            }
+                            return self._last_funds
             except Exception as e:
                 logger.error(f"Error fetching Angel One RMS funds: {e}")
+                self._connected = False
+                try:
+                    success, _ = self.connect()
+                    if success and self.smart_api:
+                        res2 = self.smart_api.rmsLimit()
+                        if res2 and res2.get("status") and res2.get("data"):
+                            d = res2["data"]
+                            self._last_funds = {
+                                "is_live": True,
+                                "client_code": self.client_code,
+                                "available_cash": float(d.get("availablecash", d.get("net", 0.0))),
+                                "net_balance": float(d.get("net", 0.0)),
+                                "collateral": float(d.get("collateral", 0.0)),
+                                "m2m_unrealized": float(d.get("m2munrealized", 0.0)),
+                                "m2m_realized": float(d.get("m2mrealized", 0.0)),
+                                "utilised_margin": float(d.get("utiliseddebits", 0.0)),
+                                "source": "ANGEL_ONE_DEMAT",
+                                "message": "Live funds synced with Angel One Demat account."
+                            }
+                            return self._last_funds
+                except Exception:
+                    pass
+
+        # If previous valid funds exists, maintain it to avoid flickering on transient broker network lags
+        if self._last_funds and self._last_funds.get("is_live"):
+            return self._last_funds
 
         # Fallback when Angel One is not connected (Zero fake demo accounts)
         return {

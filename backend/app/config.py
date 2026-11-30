@@ -56,17 +56,46 @@ class Settings(BaseSettings):
     ANGEL_ONE_CLIENT_CODE: str = ""
     ANGEL_ONE_PASSWORD: str = ""
     ANGEL_ONE_TOTP_KEY: str = ""
+    ANGEL_ONE_TOTP_SECRET: str = ""
+    ANGEL_MPIN: str = ""
+    SMARTAPI_KEY: str = ""
 
     def get_angel_api_key(self) -> str:
-        return self.ANGEL_API_KEY or self.ANGEL_ONE_API_KEY or ""
+        import os
+        return (
+            self.ANGEL_API_KEY or self.ANGEL_ONE_API_KEY or self.SMARTAPI_KEY or
+            os.environ.get("ANGEL_API_KEY", "") or 
+            os.environ.get("ANGEL_ONE_API_KEY", "") or 
+            os.environ.get("SMARTAPI_KEY", "") or ""
+        )
 
     def get_angel_client_code(self) -> str:
-        return self.ANGEL_CLIENT_CODE or self.ANGEL_ONE_CLIENT_CODE or ""
+        import os
+        return (
+            self.ANGEL_CLIENT_CODE or self.ANGEL_ONE_CLIENT_CODE or 
+            os.environ.get("ANGEL_CLIENT_CODE", "") or 
+            os.environ.get("ANGEL_ONE_CLIENT_CODE", "") or 
+            os.environ.get("CLIENT_CODE", "") or ""
+        )
 
     def get_angel_password(self) -> str:
-        return self.ANGEL_PASSWORD or self.ANGEL_ONE_PASSWORD or ""
+        import os
+        return (
+            self.ANGEL_PASSWORD or self.ANGEL_ONE_PASSWORD or self.ANGEL_MPIN or
+            os.environ.get("ANGEL_PASSWORD", "") or 
+            os.environ.get("ANGEL_ONE_PASSWORD", "") or 
+            os.environ.get("ANGEL_MPIN", "") or 
+            os.environ.get("MPIN", "") or ""
+        )
 
     def get_angel_totp_secret(self) -> str:
-        return self.ANGEL_TOTP_SECRET or self.ANGEL_ONE_TOTP_KEY or ""
+        import os
+        return (
+            self.ANGEL_TOTP_SECRET or self.ANGEL_ONE_TOTP_KEY or self.ANGEL_ONE_TOTP_SECRET or
+            os.environ.get("ANGEL_TOTP_SECRET", "") or 
+            os.environ.get("ANGEL_ONE_TOTP_KEY", "") or 
+            os.environ.get("ANGEL_ONE_TOTP_SECRET", "") or 
+            os.environ.get("TOTP_SECRET", "") or ""
+        )
 
 settings = Settings()
