@@ -37,6 +37,7 @@ export const DematFundsCard: React.FC<DematFundsProps> = ({
   onRefresh,
   isRefreshing = false
 }) => {
+  const STORAGE_KEY = 'angel_one_saved_credentials';
   const [showConnectForm, setShowConnectForm] = useState(!funds.is_live);
   const [clientCode, setClientCode] = useState(funds.client_code && funds.client_code !== 'NOT_LINKED' ? funds.client_code : '');
   const [apiKey, setApiKey] = useState('');
@@ -45,6 +46,37 @@ export const DematFundsCard: React.FC<DematFundsProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [connectMessage, setConnectMessage] = useState<string | null>(null);
   const [connectSuccess, setConnectSuccess] = useState<boolean | null>(null);
+
+  // 1. Restore saved credentials from localStorage on mount & auto-connect if disconnected
+  React.useEffect(() => {
+    try {
+      const savedStr = localStorage.getItem(STORAGE_KEY);
+      if (savedStr) {
+        const saved = JSON.parse(savedStr);
+        if (saved.client_code && !clientCode) setClientCode(saved.client_code);
+        if (saved.api_key && !apiKey) setApiKey(saved.api_key);
+        if (saved.password && !password) setPassword(saved.password);
+        if (saved.totp_secret && !totpSecret) setTotpSecret(saved.totp_secret);
+
+        // If backend session expired or instance restarted, silently auto-authenticate in background
+        if (!funds.is_live && saved.client_code && saved.api_key && saved.password && saved.totp_secret) {
+          api.configureBroker({
+            client_code: saved.client_code,
+            api_key: saved.api_key,
+            password: saved.password,
+            totp_secret: saved.totp_secret
+          }).then(res => {
+            if (res.is_authenticated) {
+              setShowConnectForm(false);
+              onRefresh();
+            }
+          }).catch(() => {});
+        }
+      }
+    } catch (e) {
+      console.warn("Failed to read saved Angel One credentials:", e);
+    }
+  }, [funds.is_live]);
 
   React.useEffect(() => {
     if (funds.is_live && funds.client_code && funds.client_code !== 'NOT_LINKED') {
@@ -58,15 +90,20 @@ export const DematFundsCard: React.FC<DematFundsProps> = ({
     setConnectMessage(null);
     setConnectSuccess(null);
     try {
-      const res = await api.configureBroker({
+      const creds = {
         client_code: clientCode.trim(),
         api_key: apiKey.trim(),
         password: password.trim(),
         totp_secret: totpSecret.trim()
-      });
+      };
+      const res = await api.configureBroker(creds);
       setConnectSuccess(res.is_authenticated);
       setConnectMessage(res.message);
       if (res.is_authenticated) {
+        // Persist credentials locally so page refreshes and server reboots maintain login
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(creds));
+        } catch (_) {}
         setShowConnectForm(false);
       }
       onRefresh();
@@ -229,6 +266,35 @@ export const DematFundsCard: React.FC<DematFundsProps> = ({
                   setIsSubmitting(true);
                   setConnectMessage(null);
                   try {
+                    // 1. Try local saved credentials first if inputs or localStorage are populated
+                    let savedCreds: any = null;
+                    try {
+                      const str = localStorage.getItem(STORAGE_KEY);
+                      if (str) savedCreds = JSON.parse(str);
+                    } catch (_) {}
+
+                    const cCode = clientCode.trim() || savedCreds?.client_code;
+                    const aKey = apiKey.trim() || savedCreds?.api_key;
+                    const pwd = password.trim() || savedCreds?.password;
+                    const tSecret = totpSecret.trim() || savedCreds?.totp_secret;
+
+                    if (cCode && aKey && pwd && tSecret) {
+                      const res = await api.configureBroker({
+                        client_code: cCode,
+                        api_key: aKey,
+                        password: pwd,
+                        totp_secret: tSecret
+                      });
+                      if (res.is_authenticated) {
+                        setConnectSuccess(true);
+                        setConnectMessage("Demat session connected successfully!");
+                        setShowConnectForm(false);
+                        onRefresh();
+                        return;
+                      }
+                    }
+
+                    // 2. Fallback to server-side stored environment credentials
                     const res = await api.connectBroker();
                     if (res.status === 'AUTHENTICATED') {
                       setConnectSuccess(true);
@@ -237,7 +303,7 @@ export const DematFundsCard: React.FC<DematFundsProps> = ({
                       onRefresh();
                     } else {
                       setConnectSuccess(false);
-                      setConnectMessage(res.message || "Failed to authenticate.");
+                      setConnectMessage(res.message || "Failed to authenticate. Please check Client ID, MPIN & TOTP.");
                     }
                   } catch (err: any) {
                     setConnectSuccess(false);

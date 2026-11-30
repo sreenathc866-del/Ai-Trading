@@ -348,6 +348,20 @@ export const App: React.FC = () => {
     return () => clearInterval(interval);
   }, [isAuthenticated]);
 
+  // Periodic background Demat Funds sync every 30 seconds
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const fundsInterval = setInterval(async () => {
+      try {
+        const updatedFunds = await api.getBrokerFunds().catch(() => null);
+        if (updatedFunds && updatedFunds.is_live) {
+          setFunds(updatedFunds);
+        }
+      } catch (_) {}
+    }, 30000);
+    return () => clearInterval(fundsInterval);
+  }, [isAuthenticated]);
+
   // Load Real Technical Diagnostics, Candles & AI Signals for Selected Symbol & Timeframe
   useEffect(() => {
     let active = true;
