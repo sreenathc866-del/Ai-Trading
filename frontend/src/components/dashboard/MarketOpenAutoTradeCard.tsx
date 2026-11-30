@@ -67,7 +67,11 @@ export const MarketOpenAutoTradeCard: React.FC<MarketOpenAutoTradeProps> = ({
   const [lossUnit, setLossUnit] = useState<'INR' | 'PCT'>('INR');
   const [maxLossAmount, setMaxLossAmount] = useState<number>(() => {
     const saved = localStorage.getItem('ai_auto_trade_max_loss');
-    return saved ? Number(saved) : 200; // default to ₹200 if saved or first visit
+    return saved ? Number(saved) : 500; // default to ₹500 if saved or first visit
+  });
+  const [profitTargetAmount, setProfitTargetAmount] = useState<number>(() => {
+    const saved = localStorage.getItem('ai_auto_trade_profit_target');
+    return saved ? Number(saved) : 1000; // default to ₹1,000 profit goal
   });
   const [customPct, setCustomPct] = useState<number>(0);
 
@@ -80,14 +84,20 @@ export const MarketOpenAutoTradeCard: React.FC<MarketOpenAutoTradeProps> = ({
   // Only able to start trade when user sets a loss amount > 0
   const isLossConfigured = effectiveLossAmountInRupees > 0;
 
-  // Real-time loss tracking
+  // Real-time loss and profit tracking
   const currentDrawdown = Math.abs(Math.min(todayRealizedPnl, 0));
   const isLossLimitBreached = isLossConfigured && currentDrawdown >= effectiveLossAmountInRupees;
+  const isProfitTargetReached = profitTargetAmount > 0 && todayRealizedPnl >= profitTargetAmount;
   const remainingLossBuffer = isLossConfigured ? Math.max(0, effectiveLossAmountInRupees - currentDrawdown) : 0;
 
   const handleSetMaxLoss = (val: number) => {
     setMaxLossAmount(val);
     localStorage.setItem('ai_auto_trade_max_loss', val.toString());
+  };
+
+  const handleSetProfitTarget = (val: number) => {
+    setProfitTargetAmount(val);
+    localStorage.setItem('ai_auto_trade_profit_target', val.toString());
   };
 
   React.useEffect(() => {
@@ -98,15 +108,16 @@ export const MarketOpenAutoTradeCard: React.FC<MarketOpenAutoTradeProps> = ({
   }, [executionMode]);
 
   const executeAutoScan = async () => {
-    if (isTriggering || isLossLimitBreached || !isLossConfigured) return;
+    if (isTriggering || isLossLimitBreached || isProfitTargetReached || !isLossConfigured) return;
     setIsTriggering(true);
     try {
       const res = await api.triggerAutoTrade({
         max_acceptable_loss: effectiveLossAmountInRupees,
-        max_loss_type: 'AMOUNT'
+        max_loss_type: 'AMOUNT',
+        profit_target: profitTargetAmount
       });
 
-      if (res.status === 'DAILY_LOSS_LIMIT_REACHED' || res.status === 'BLOCKED_BY_RISK_GUARD') {
+      if (res.status === 'DAILY_PROFIT_TARGET_REACHED' || res.status === 'DAILY_LOSS_LIMIT_REACHED' || res.status === 'BLOCKED_BY_RISK_GUARD') {
         setIsRunning(false);
         localStorage.setItem('ai_auto_trade_running', 'false');
         if (onModeChange) onModeChange("MANUAL");
@@ -395,11 +406,61 @@ export const MarketOpenAutoTradeCard: React.FC<MarketOpenAutoTradeProps> = ({
             </div>
           </div>
 
+          {/* Daily Profit Target Configuration Row */}
+          <div className="pt-2 border-t border-[#1C2230] space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                <TrendingUp className="w-4 h-4 text-emerald-400" />
+                DAILY PROFIT GOAL (AUTO-LOCK GAINS)
+              </span>
+              <span className="text-[10px] font-mono text-emerald-400 font-bold bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
+                1:{(profitTargetAmount / (effectiveLossAmountInRupees || 1)).toFixed(1)} R:R Ratio
+              </span>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+              <div className="relative flex-1">
+                <span className="absolute left-3 top-2.5 text-xs font-bold text-gray-500 font-mono">₹</span>
+                <input
+                  type="number"
+                  disabled={isRunning}
+                  min={100}
+                  step={100}
+                  value={profitTargetAmount === 0 ? '' : profitTargetAmount}
+                  placeholder="1000"
+                  onChange={(e) => handleSetProfitTarget(parseFloat(e.target.value) || 0)}
+                  className="w-full bg-[#151922] border border-[#232936] focus:border-emerald-500 rounded-lg pl-7 pr-3 py-2 text-white font-mono text-xs font-bold outline-none disabled:opacity-60"
+                />
+              </div>
+
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {[300, 500, 1000, 2000, 5000].map((tgt) => (
+                  <button
+                    key={tgt}
+                    type="button"
+                    disabled={isRunning}
+                    onClick={() => handleSetProfitTarget(tgt)}
+                    className={`px-2.5 py-1.5 rounded-lg text-xs font-mono font-bold transition border ${
+                      profitTargetAmount === tgt
+                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                        : 'bg-[#151922] text-gray-400 border-[#232936] hover:text-white'
+                    } disabled:opacity-50`}
+                  >
+                    +₹{tgt.toLocaleString('en-IN')}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <p className="text-[11px] text-gray-400 leading-tight">
+              🎯 <strong>Greed Protection:</strong> When session profit touches <strong className="text-emerald-400 font-mono">+₹{profitTargetAmount.toLocaleString('en-IN')}</strong>, the AI will lock in gains and halt trading for the day.
+            </p>
+          </div>
+
           <p className="text-[11px] text-gray-400 leading-tight">
             {isRunning ? (
               <span className="flex items-center gap-1 text-emerald-400">
                 <Lock className="w-3 h-3" />
-                Loss limit locked at <strong>-₹{effectiveLossAmountInRupees.toLocaleString('en-IN')}</strong> during active auto-trade session.
+                Loss limit locked at <strong>-₹{effectiveLossAmountInRupees.toLocaleString('en-IN')}</strong> & Profit goal at <strong>+₹{profitTargetAmount.toLocaleString('en-IN')}</strong> during active auto-trade session.
               </span>
             ) : !isLossConfigured ? (
               <span className="text-amber-400 font-semibold">
@@ -420,15 +481,17 @@ export const MarketOpenAutoTradeCard: React.FC<MarketOpenAutoTradeProps> = ({
         {/* Box 2: Live Day Loss vs Budget Status */}
         <div className="p-3.5 rounded-xl bg-[#0E121A] border border-[#232936] flex flex-col justify-between space-y-2">
           <div className="flex items-center justify-between text-xs font-medium text-gray-400">
-            <span>TODAY'S LOSS BUDGET</span>
+            <span>SESSION P&L & BUDGET</span>
             <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
-              isLossLimitBreached 
+              isProfitTargetReached
+                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 animate-pulse'
+                : isLossLimitBreached 
                 ? 'bg-rose-500/20 text-rose-300 border-rose-500/30' 
                 : !isLossConfigured
                 ? 'bg-gray-800 text-gray-400 border-gray-700'
                 : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
             }`}>
-              {isLossLimitBreached ? 'BREACHED' : !isLossConfigured ? 'NOT SET (₹0)' : 'SAFE'}
+              {isProfitTargetReached ? '🏆 TARGET HIT' : isLossLimitBreached ? 'BREACHED' : !isLossConfigured ? 'NOT SET (₹0)' : 'SAFE'}
             </span>
           </div>
 
@@ -447,15 +510,21 @@ export const MarketOpenAutoTradeCard: React.FC<MarketOpenAutoTradeProps> = ({
                 {isLossConfigured ? `₹${remainingLossBuffer.toLocaleString('en-IN')}` : '₹0 (Set limit to start)'}
               </span>
             </div>
+            <div className="flex items-baseline justify-between mt-1 text-[11px]">
+              <span className="text-gray-400">Goal Target:</span>
+              <span className="font-mono font-bold text-emerald-400">+₹{profitTargetAmount.toLocaleString('en-IN')}</span>
+            </div>
           </div>
 
           <div className="w-full bg-gray-800 rounded-full h-1.5 overflow-hidden">
             <div 
               className={`h-full transition-all duration-300 ${
-                isLossLimitBreached ? 'bg-rose-500' : currentDrawdown > 0 ? 'bg-amber-400' : 'bg-emerald-400'
+                isProfitTargetReached ? 'bg-emerald-400' : isLossLimitBreached ? 'bg-rose-500' : currentDrawdown > 0 ? 'bg-amber-400' : 'bg-emerald-400'
               }`}
               style={{
-                width: effectiveLossAmountInRupees > 0 
+                width: todayRealizedPnl > 0 && profitTargetAmount > 0
+                  ? `${Math.min(100, Math.round((todayRealizedPnl / profitTargetAmount) * 100))}%`
+                  : effectiveLossAmountInRupees > 0 
                   ? `${Math.min(100, Math.round((currentDrawdown / effectiveLossAmountInRupees) * 100))}%`
                   : '0%'
               }}

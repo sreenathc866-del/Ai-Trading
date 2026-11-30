@@ -357,7 +357,7 @@ export const App: React.FC = () => {
         if (updatedFunds && updatedFunds.is_live) {
           setFunds(updatedFunds);
         }
-      } catch (_) {}
+      } catch (_) { }
     }, 30000);
     return () => clearInterval(fundsInterval);
   }, [isAuthenticated]);

@@ -32,3 +32,4 @@ class TradeApprovalRequest(BaseModel):
 class AutoTradeTriggerRequest(BaseModel):
     max_acceptable_loss: Optional[float] = Field(default=None, description="Max acceptable loss for the day in ₹ or %")
     max_loss_type: Optional[str] = Field(default="AMOUNT", description="'AMOUNT' (₹) or 'PERCENT' (%)")
+    profit_target: Optional[float] = Field(default=None, description="Daily target profit for the session in ₹")

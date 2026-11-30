@@ -279,12 +279,14 @@ export const api = {
   async triggerAutoTrade(params?: {
     max_acceptable_loss?: number;
     max_loss_type?: 'AMOUNT' | 'PERCENT';
+    profit_target?: number;
   }): Promise<{
     status: string;
     message: string;
     executed_count: number;
     executed: any[];
     max_loss_limit?: number;
+    profit_target?: number;
     skipped_sample?: string[];
     evaluations?: any[];
   }> {

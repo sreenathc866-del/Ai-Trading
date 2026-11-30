@@ -74,11 +74,23 @@ async def trigger_market_open_auto_trade(req: Optional[AutoTradeTriggerRequest] 
             if capital > 0:
                 risk_engine.max_daily_loss_pct = round((max_loss_amount / capital) * 100.0, 2)
 
-    # Calculate current day loss (realized + unrealized)
+    # Calculate current day PnL (realized + unrealized)
     summary = paper_trading_engine.get_summary()
     current_day_pnl = summary.today_realized_pnl + summary.unrealized_pnl
     current_day_loss = abs(min(current_day_pnl, 0.0))
 
+    # 1. Daily Profit Target reached check (Greed protection: locks gains and halts new risk)
+    if req and req.profit_target and req.profit_target > 0 and current_day_pnl >= req.profit_target:
+        return {
+            "status": "DAILY_PROFIT_TARGET_REACHED",
+            "message": f"🎉 Daily profit target of +₹{req.profit_target:,.2f} reached! (Session P&L: +₹{current_day_pnl:,.2f}). Profits locked for today. Auto-trade halted to prevent giving gains back.",
+            "reasons": [f"Target achieved (+₹{current_day_pnl:,.2f} >= +₹{req.profit_target:,.2f}). Trading session finished successfully."],
+            "executed_count": 0,
+            "executed": [],
+            "profit_target": req.profit_target
+        }
+
+    # 2. Daily Loss Limit check
     if current_day_loss >= max_loss_amount:
         return {
             "status": "DAILY_LOSS_LIMIT_REACHED",
