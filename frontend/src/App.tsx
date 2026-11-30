@@ -131,6 +131,8 @@ export const App: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<"dashboard" | "scanner" | "chart" | "signals" | "paper" | "history" | "risk">("dashboard");
   const [selectedSymbol, setSelectedSymbol] = useState<string>("RELIANCE");
+  const [selectedTimeframe, setSelectedTimeframe] = useState<string>("FIFTEEN_MINUTE");
+  const [isLoadingCandles, setIsLoadingCandles] = useState<boolean>(false);
   const [candles, setCandles] = useState<Candle[]>([]);
   const [filterTrend, setFilterTrend] = useState<string>("ALL");
   const [isScanning, setIsScanning] = useState<boolean>(false);
@@ -318,13 +320,14 @@ export const App: React.FC = () => {
     return () => { active = false; };
   }, [filterTrend]);
 
-  // Load Real Technical Diagnostics, Candles & AI Signals for Selected Symbol
+  // Load Real Technical Diagnostics, Candles & AI Signals for Selected Symbol & Timeframe
   useEffect(() => {
     let active = true;
+    setIsLoadingCandles(true);
     const loadSymbolData = async () => {
       try {
         const [candleData, techData, aiData] = await Promise.all([
-          api.getCandles(selectedSymbol).catch(() => null),
+          api.getCandles(selectedSymbol, selectedTimeframe).catch(() => null),
           api.getTechnicalAnalysis(selectedSymbol).catch(() => null),
           api.getAISignal(selectedSymbol, selectedAiProvider).catch(() => null)
         ]);
@@ -377,12 +380,14 @@ export const App: React.FC = () => {
         }
       } catch (err) {
         console.warn("Failed loading symbol data:", err);
+      } finally {
+        if (active) setIsLoadingCandles(false);
       }
     };
 
     loadSymbolData();
     return () => { active = false; };
-  }, [selectedSymbol, selectedAiProvider]);
+  }, [selectedSymbol, selectedTimeframe, selectedAiProvider]);
 
   const filteredQuotes = quotes.filter(q => {
     if (filterTrend === "ALL") return true;
@@ -1151,7 +1156,13 @@ export const App: React.FC = () => {
               </div>
 
               {/* Interactive TradingView Lightweight Candlestick Chart */}
-              <LightweightCandleChart symbol={selectedSymbol} candles={candles} />
+              <LightweightCandleChart 
+                symbol={selectedSymbol} 
+                candles={candles} 
+                timeframe={selectedTimeframe}
+                onTimeframeChange={(tf) => setSelectedTimeframe(tf)}
+                isLoading={isLoadingCandles}
+              />
 
               {/* Gemini AI Signal Evaluation & Immediate Take Trade Execution */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

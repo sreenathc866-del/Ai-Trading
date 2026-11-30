@@ -6,9 +6,29 @@ import type { Candle } from '../../types';
 interface LightweightCandleChartProps {
   symbol: string;
   candles: Candle[];
+  timeframe?: string;
+  onTimeframeChange?: (tf: string) => void;
+  isLoading?: boolean;
 }
 
-export const LightweightCandleChart: React.FC<LightweightCandleChartProps> = ({ symbol, candles }) => {
+const TIMEFRAMES = [
+  { label: '1m', value: 'ONE_MINUTE' },
+  { label: '3m', value: 'THREE_MINUTE' },
+  { label: '5m', value: 'FIVE_MINUTE' },
+  { label: '10m', value: 'TEN_MINUTE' },
+  { label: '15m', value: 'FIFTEEN_MINUTE' },
+  { label: '30m', value: 'THIRTY_MINUTE' },
+  { label: '1h', value: 'ONE_HOUR' },
+  { label: '1D', value: 'ONE_DAY' },
+];
+
+export const LightweightCandleChart: React.FC<LightweightCandleChartProps> = ({ 
+  symbol, 
+  candles, 
+  timeframe = 'FIFTEEN_MINUTE',
+  onTimeframeChange,
+  isLoading = false
+}) => {
   const chartContainerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
@@ -106,16 +126,41 @@ export const LightweightCandleChart: React.FC<LightweightCandleChartProps> = ({ 
   }, [candles]);
 
   return (
-    <div className="w-full bg-[#151922] border border-[#232936] rounded-xl p-4">
-      <div className="flex items-center justify-between mb-3">
-        <div className="flex items-center gap-2">
-          <span className="font-bold text-sm tracking-wide text-white">{symbol}</span>
-          <span className="text-xs text-gray-400 bg-gray-800/60 px-2 py-0.5 rounded">15m</span>
+    <div className="w-full bg-[#151922] border border-[#232936] rounded-xl p-4 space-y-3">
+      {/* Top Header with Symbol, Timeframe Buttons, and Provider info */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#232936] pb-3">
+        <div className="flex items-center gap-3">
+          <span className="font-bold text-base tracking-wide text-white">{symbol}</span>
+          {isLoading && (
+            <span className="text-[11px] text-blue-400 animate-pulse">Loading candles...</span>
+          )}
         </div>
-        <div className="text-xs text-gray-500 font-mono">
+
+        {/* Timeframe Switcher Buttons */}
+        <div className="flex items-center gap-1 bg-[#0E121A] border border-[#232936] p-1 rounded-lg overflow-x-auto scrollbar-none">
+          {TIMEFRAMES.map((tf) => {
+            const isSelected = timeframe === tf.value;
+            return (
+              <button
+                key={tf.value}
+                onClick={() => onTimeframeChange && onTimeframeChange(tf.value)}
+                className={`px-2.5 py-1 rounded text-xs font-semibold transition-all ${
+                  isSelected
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'text-gray-400 hover:text-white hover:bg-white/5'
+                }`}
+              >
+                {tf.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="hidden md:block text-xs text-gray-500 font-mono">
           TradingView Lightweight Charts v5
         </div>
       </div>
+
       <div ref={chartContainerRef} className="w-full h-[340px] rounded overflow-hidden" />
     </div>
   );

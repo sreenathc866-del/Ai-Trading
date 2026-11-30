@@ -183,23 +183,35 @@ class AngelOneBroker(BaseBroker):
         import numpy as np
         quote = self.get_quote(symbol, "0")
         base_price = quote["ltp"]
-        
-        num_bars = 100
-        dates = pd.date_range(end=datetime.now(), periods=num_bars, freq="15min")
-        
-        # Random walk with drift
-        np.random.seed(hash(symbol) % (2**32))
-        returns = np.random.normal(0.0002, 0.004, num_bars)
+
+        # Map interval string to pandas frequency and bar count
+        freq_map = {
+            "ONE_MINUTE": ("1min", 120),
+            "THREE_MINUTE": ("3min", 100),
+            "FIVE_MINUTE": ("5min", 100),
+            "TEN_MINUTE": ("10min", 100),
+            "FIFTEEN_MINUTE": ("15min", 100),
+            "THIRTY_MINUTE": ("30min", 80),
+            "ONE_HOUR": ("1h", 70),
+            "ONE_DAY": ("1D", 60)
+        }
+        freq, num_bars = freq_map.get(interval.upper(), ("15min", 100))
+        dates = pd.date_range(end=datetime.now(), periods=num_bars, freq=freq)
+
+        # Unique seed per symbol and timeframe so charts differ accurately
+        seed_val = (hash(symbol) + hash(interval)) % (2**32)
+        np.random.seed(seed_val)
+        returns = np.random.normal(0.0001, 0.0035, num_bars)
         price_series = base_price * np.exp(np.cumsum(returns))
 
         records = []
         for i in range(num_bars):
             c = price_series[i]
-            spread = c * 0.003
+            spread = c * 0.0025
             o = c + np.random.uniform(-spread, spread)
             h = max(o, c) + abs(np.random.uniform(0, spread))
             l = min(o, c) - abs(np.random.uniform(0, spread))
-            v = int(np.random.uniform(20000, 150000))
+            v = int(np.random.uniform(15000, 180000))
             records.append({
                 "timestamp": dates[i],
                 "open": round(o, 2),
