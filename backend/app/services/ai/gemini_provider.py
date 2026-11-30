@@ -142,8 +142,9 @@ class GeminiAIProvider(BaseAIProvider):
             signal = "BUY"
             action = "WAIT_FOR_ENTRY"
             entry = ltp
-            stop_loss = round(float(supports[0]) - (atr * 0.5), 2) if supports else round(ltp - (atr * 1.5), 2)
-            risk = abs(entry - stop_loss)
+            calc_sl = round(float(supports[0]) - (atr * 0.5), 2) if supports else round(ltp - (atr * 1.5), 2)
+            stop_loss = min(calc_sl, round(ltp - (atr * 1.0), 2))
+            risk = max(entry - stop_loss, 0.05 * entry)
             target = round(entry + (risk * 2.2), 2)
             rrr = round((target - entry) / (risk + 1e-9), 2)
             quality_score = min(score + 5, 95)
@@ -155,8 +156,9 @@ class GeminiAIProvider(BaseAIProvider):
             signal = "SELL"
             action = "WAIT_FOR_ENTRY"
             entry = ltp
-            stop_loss = round(float(resistances[0]) + (atr * 0.5), 2) if resistances else round(ltp + (atr * 1.5), 2)
-            risk = abs(stop_loss - entry)
+            calc_sl = round(float(resistances[0]) + (atr * 0.5), 2) if resistances else round(ltp + (atr * 1.5), 2)
+            stop_loss = max(calc_sl, round(ltp + (atr * 1.0), 2))
+            risk = max(stop_loss - entry, 0.05 * entry)
             target = round(entry - (risk * 2.2), 2)
             rrr = round((entry - target) / (risk + 1e-9), 2)
             quality_score = min(85, 100 - score)

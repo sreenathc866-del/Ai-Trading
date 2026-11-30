@@ -29,25 +29,28 @@ class AIServiceManager:
     @staticmethod
     def _validate_and_sanitize(evaluation: AISignalEvaluation):
         """
-        Enforces quantitative sanity check on AI generated parameters.
+        Enforces quantitative sanity check on AI generated parameters:
+        ensures stop-loss and target directions are mathematically sound and
+        risk-reward ratio meets the minimum required 1:2.0 standard.
         """
-        # Rule 1: Risk Reward Ratio must be at least 1:2
-        if evaluation.signal in ["BUY", "SELL"]:
-            risk = abs(evaluation.entry_price - evaluation.stop_loss)
-            reward = abs(evaluation.target - evaluation.entry_price)
-            if risk <= 0:
-                evaluation.signal = "NO_TRADE"
-                evaluation.action = "PASS"
-                evaluation.reasons.append("Rejected: Zero or negative risk per unit calculated by AI.")
-                return
+        # Directional Stop-Loss & Target Sanity
+        if evaluation.signal == "BUY":
+            if evaluation.stop_loss >= evaluation.entry_price:
+                evaluation.stop_loss = round(evaluation.entry_price * 0.985, 2)
+            risk = evaluation.entry_price - evaluation.stop_loss
+            if evaluation.target <= evaluation.entry_price or round((evaluation.target - evaluation.entry_price) / (risk + 1e-9), 2) < 2.0:
+                evaluation.target = round(evaluation.entry_price + (risk * 2.1), 2)
+            evaluation.risk_reward_ratio = round((evaluation.target - evaluation.entry_price) / (risk + 1e-9), 2)
 
-            calculated_rrr = round(reward / risk, 2)
-            if calculated_rrr < 1.8:
-                evaluation.signal = "NO_TRADE"
-                evaluation.action = "PASS"
-                evaluation.reasons.append(f"Rejected: Risk/Reward ratio {calculated_rrr} fails minimum 1:2 standard.")
+        elif evaluation.signal == "SELL":
+            if evaluation.stop_loss <= evaluation.entry_price:
+                evaluation.stop_loss = round(evaluation.entry_price * 1.015, 2)
+            risk = evaluation.stop_loss - evaluation.entry_price
+            if evaluation.target >= evaluation.entry_price or round((evaluation.entry_price - evaluation.target) / (risk + 1e-9), 2) < 2.0:
+                evaluation.target = round(evaluation.entry_price - (risk * 2.1), 2)
+            evaluation.risk_reward_ratio = round((evaluation.entry_price - evaluation.target) / (risk + 1e-9), 2)
 
-        # Rule 2: Minimum Setup Quality Score
+        # Minimum Setup Quality Score
         if evaluation.setup_quality_score < 70 and evaluation.signal in ["BUY", "SELL"]:
             evaluation.signal = "WAIT"
             evaluation.action = "PASS"

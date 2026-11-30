@@ -124,123 +124,188 @@ async def trigger_market_open_auto_trade(req: Optional[AutoTradeTriggerRequest] 
         symbol, meta, eval_res = item
 
         if isinstance(eval_res, Exception) or not hasattr(eval_res, "signal"):
-            skipped.append(f"{symbol}: {str(eval_res)}")
+            err_msg = str(eval_res)
+            skipped.append(f"{symbol}: {err_msg}")
+            evaluations.append({
+                "symbol": symbol,
+                "signal": "ERROR",
+                "score": 0,
+                "entry_price": 0.0,
+                "stop_loss": 0.0,
+                "target": 0.0,
+                "status": "ERROR",
+                "reason": f"Scan error: {err_msg}"
+            })
             continue
 
-        evaluations.append({
+        eval_entry = {
             "symbol": symbol,
             "signal": eval_res.signal,
             "score": eval_res.setup_quality_score,
             "entry_price": eval_res.entry_price,
             "stop_loss": eval_res.stop_loss,
-            "target": eval_res.target
-        })
+            "target": eval_res.target,
+            "status": "SKIPPED",
+            "reason": ""
+        }
 
-        if len(paper_trading_engine.get_open_positions()) >= risk_engine.max_open_positions:
+        # 1. Non-trade signal check
+        if eval_res.signal not in ["BUY", "SELL"]:
+            eval_entry["status"] = "WAIT"
+            eval_entry["reason"] = f"Signal is {eval_res.signal} (Setup consolidation / uncertain)"
+            skipped.append(f"{symbol}: {eval_res.signal}")
+            evaluations.append(eval_entry)
+            continue
+
+        # 2. Setup quality score threshold (70/100)
+        if eval_res.setup_quality_score < 70:
+            eval_entry["status"] = "WATCHLIST"
+            eval_entry["reason"] = f"Score {eval_res.setup_quality_score}/100 is below minimum 70 entry threshold"
+            skipped.append(f"{symbol}: Score {eval_res.setup_quality_score} < 70")
+            evaluations.append(eval_entry)
+            continue
+
+        # 3. Maximum Open Positions constraint (Slots 3/3)
+        current_open_positions = len(paper_trading_engine.get_open_positions())
+        if current_open_positions >= risk_engine.max_open_positions:
+            eval_entry["status"] = "SLOTS_FULL"
+            eval_entry["reason"] = f"All {risk_engine.max_open_positions} position slots are active. Close an open trade to enter new setups."
             skipped.append(f"{symbol}: Max open positions ({risk_engine.max_open_positions}) reached.")
+            evaluations.append(eval_entry)
             continue
             
         try:
-            if eval_res.signal in ["BUY", "SELL"] and eval_res.setup_quality_score >= 70:
-                # Remaining loss budget for today
-                remaining_loss_budget = max(0.0, max_loss_amount - current_day_loss)
-                available_slots = max(1, risk_engine.max_open_positions - len(paper_trading_engine.get_open_positions()))
-                per_trade_risk_budget = min(remaining_loss_budget / available_slots, remaining_loss_budget)
+            # Remaining loss budget for today
+            remaining_loss_budget = max(0.0, max_loss_amount - current_day_loss)
+            available_slots = max(1, risk_engine.max_open_positions - current_open_positions)
+            per_trade_risk_budget = min(remaining_loss_budget / available_slots, remaining_loss_budget)
 
-                # Derive sizing capital from user's loss budget so risk per trade matches per_trade_risk_budget
-                effective_capital = (per_trade_risk_budget / (risk_engine.risk_per_trade_pct / 100.0)) if per_trade_risk_budget > 0 else 500000.0
+            # Derive sizing capital from user's loss budget so risk per trade matches per_trade_risk_budget
+            effective_capital = (per_trade_risk_budget / (risk_engine.risk_per_trade_pct / 100.0)) if per_trade_risk_budget > 0 else 500000.0
 
-                sizing = risk_engine.calculate_position_size(
+            sizing = risk_engine.calculate_position_size(
+                symbol=symbol,
+                direction=eval_res.signal,
+                entry_price=eval_res.entry_price,
+                stop_loss=eval_res.stop_loss,
+                target=eval_res.target,
+                capital=effective_capital
+            )
+            
+            risk_per_unit = abs(eval_res.entry_price - eval_res.stop_loss)
+            if risk_per_unit <= 0:
+                eval_entry["status"] = "REJECTED"
+                eval_entry["reason"] = "Stop loss equals or conflicts with entry price."
+                skipped.append(f"{symbol}: Invalid stop-loss")
+                evaluations.append(eval_entry)
+                continue
+
+            # If quantity computed as 0 because capital calculation was small, permit 1 share if risk per unit fits budget
+            if (not sizing.is_valid or sizing.quantity <= 0) and risk_per_unit <= remaining_loss_budget:
+                sizing.quantity = 1
+                sizing.is_valid = True
+                sizing.max_acceptable_risk = round(risk_per_unit, 2)
+
+            # Affordability check based on account balance (e.g. ₹1,000) with Intraday 5x leverage
+            from app.services.broker.angel_live import angel_live_broker
+            real_funds = angel_live_broker.get_funds() if angel_live_broker.is_connected() else None
+            real_balance = real_funds.get("net", 0.0) if real_funds else 0.0
+            account_capital = real_balance if real_balance > 0 else 1000.0
+
+            slot_margin = account_capital / available_slots
+            max_exposure = slot_margin * 5.0 # 5x Intraday MIS leverage
+            max_affordable_qty = int(max_exposure / eval_res.entry_price)
+
+            if max_affordable_qty <= 0:
+                if (account_capital * 5.0) >= eval_res.entry_price:
+                    max_affordable_qty = 1
+                else:
+                    eval_entry["status"] = "BUYING_POWER_EXCEEDED"
+                    eval_entry["reason"] = f"Stock price ₹{eval_res.entry_price:,.0f} exceeds total 5x buying power (₹{account_capital * 5.0:,.0f})."
+                    skipped.append(f"{symbol}: Price ₹{eval_res.entry_price:.0f} exceeds buying power.")
+                    evaluations.append(eval_entry)
+                    continue
+
+            sizing.quantity = min(sizing.quantity, max_affordable_qty)
+            if sizing.quantity <= 0 and (account_capital * 5.0) >= eval_res.entry_price and risk_per_unit <= remaining_loss_budget:
+                sizing.quantity = 1
+                sizing.is_valid = True
+
+            sizing.max_acceptable_risk = round(sizing.quantity * risk_per_unit, 2)
+            sizing.total_exposure = round(sizing.quantity * eval_res.entry_price, 2)
+
+            # Check that this trade's max risk does not breach remaining daily loss budget
+            if sizing.max_acceptable_risk > remaining_loss_budget:
+                eval_entry["status"] = "RISK_LIMIT_EXCEEDED"
+                eval_entry["reason"] = f"Trade risk ₹{sizing.max_acceptable_risk:.0f} exceeds remaining loss buffer ₹{remaining_loss_budget:.0f}."
+                skipped.append(f"{symbol}: Trade risk ₹{sizing.max_acceptable_risk:.0f} exceeds remaining day loss budget ₹{remaining_loss_budget:.0f}.")
+                evaluations.append(eval_entry)
+                continue
+
+            if sizing.is_valid and sizing.quantity > 0:
+                live_order_id = None
+                live_error_reason = None
+                try:
+                    from app.services.broker.angel_live import angel_live_broker
+                    from app.schemas.broker import LiveOrderRequest
+                    if angel_live_broker.is_connected():
+                        trading_sym = f"{symbol}-EQ" if not symbol.endswith("-EQ") else symbol
+                        live_res = angel_live_broker.place_order(LiveOrderRequest(
+                            symbol=trading_sym,
+                            token=str(meta.get("token", "")),
+                            exchange=meta.get("exchange", "NSE"),
+                            transaction_type=eval_res.signal,
+                            order_type="MARKET",
+                            product_type="INTRADAY",
+                            price=eval_res.entry_price,
+                            quantity=sizing.quantity,
+                            stop_loss=eval_res.stop_loss,
+                            target=eval_res.target,
+                            strategy_tag="AI_AUTO_TRADE"
+                        ))
+                        live_order_id = live_res.order_id
+                except Exception as live_err:
+                    live_error_reason = str(live_err)
+                    logger.error(f"Failed to place live Angel One order for {symbol}: {live_err}")
+
+                order = paper_trading_engine.execute_order(PaperOrderRequest(
                     symbol=symbol,
                     direction=eval_res.signal,
                     entry_price=eval_res.entry_price,
                     stop_loss=eval_res.stop_loss,
                     target=eval_res.target,
-                    capital=effective_capital
-                )
+                    quantity=sizing.quantity,
+                    strategy_name="AI_AUTO_TRADE"
+                ))
                 
-                # If quantity computed as 0 because capital is small, permit minimum 1 share if risk per unit fits budget
-                risk_per_unit = abs(eval_res.entry_price - eval_res.stop_loss)
-                if not sizing.is_valid and sizing.quantity == 0 and risk_per_unit <= remaining_loss_budget and risk_per_unit > 0:
-                    sizing.quantity = 1
-                    sizing.is_valid = True
-                    sizing.max_acceptable_risk = round(risk_per_unit, 2)
+                eval_entry["status"] = "EXECUTED"
+                eval_entry["reason"] = f"Executed {sizing.quantity} shares ({'Live Angel One' if live_order_id else 'Simulated'})."
+                eval_entry["quantity"] = sizing.quantity
+                eval_entry["is_live"] = bool(live_order_id)
+                evaluations.append(eval_entry)
 
-                # Affordability check based on account balance (e.g. ₹1,000) with Intraday 5x leverage
-                from app.services.broker.angel_live import angel_live_broker
-                real_funds = angel_live_broker.get_funds() if angel_live_broker.is_connected() else None
-                real_balance = real_funds.get("net", 0.0) if real_funds else 0.0
-                account_capital = real_balance if real_balance > 0 else 1000.0
-
-                slot_margin = account_capital / available_slots
-                max_exposure = slot_margin * 5.0 # 5x Intraday MIS leverage
-                max_affordable_qty = int(max_exposure / eval_res.entry_price)
-
-                if max_affordable_qty <= 0:
-                    if (account_capital * 5.0) >= eval_res.entry_price:
-                        max_affordable_qty = 1
-                    else:
-                        skipped.append(f"{symbol}: Price ₹{eval_res.entry_price:.0f} exceeds buying power.")
-                        continue
-
-                sizing.quantity = min(sizing.quantity, max_affordable_qty)
-                sizing.total_exposure = round(sizing.quantity * eval_res.entry_price, 2)
-
-                # Check that this trade's max risk does not breach remaining daily loss budget
-                if sizing.max_acceptable_risk > remaining_loss_budget:
-                    skipped.append(f"{symbol}: Trade risk ₹{sizing.max_acceptable_risk:.0f} exceeds remaining day loss budget ₹{remaining_loss_budget:.0f}.")
-                    continue
-
-                if sizing.is_valid and sizing.quantity > 0:
-                    live_order_id = None
-                    try:
-                        from app.services.broker.angel_live import angel_live_broker
-                        from app.schemas.broker import LiveOrderRequest
-                        if angel_live_broker.is_connected():
-                            trading_sym = f"{symbol}-EQ" if not symbol.endswith("-EQ") else symbol
-                            live_res = angel_live_broker.place_order(LiveOrderRequest(
-                                symbol=trading_sym,
-                                token=str(meta.get("token", "")),
-                                exchange=meta.get("exchange", "NSE"),
-                                transaction_type=eval_res.signal,
-                                order_type="MARKET",
-                                product_type="INTRADAY",
-                                price=eval_res.entry_price,
-                                quantity=sizing.quantity,
-                                stop_loss=eval_res.stop_loss,
-                                target=eval_res.target,
-                                strategy_tag="AI_AUTO_TRADE"
-                            ))
-                            live_order_id = live_res.order_id
-                    except Exception as live_err:
-                        logger.error(f"Failed to place live Angel One order for {symbol}: {live_err}")
-
-                    order = paper_trading_engine.execute_order(PaperOrderRequest(
-                        symbol=symbol,
-                        direction=eval_res.signal,
-                        entry_price=eval_res.entry_price,
-                        stop_loss=eval_res.stop_loss,
-                        target=eval_res.target,
-                        quantity=sizing.quantity,
-                        strategy_name="AI_AUTO_TRADE"
-                    ))
-                    executed.append({
-                        "id": live_order_id or order.id,
-                        "symbol": order.symbol,
-                        "direction": order.direction,
-                        "quantity": order.quantity,
-                        "entry_price": order.entry_price,
-                        "stop_loss": order.stop_loss,
-                        "target": order.target,
-                        "score": eval_res.setup_quality_score,
-                        "is_live": bool(live_order_id)
-                    })
-                else:
-                    skipped.append(f"{symbol}: Sizing rejected")
+                executed.append({
+                    "id": live_order_id or order.id,
+                    "symbol": order.symbol,
+                    "direction": order.direction,
+                    "quantity": order.quantity,
+                    "entry_price": order.entry_price,
+                    "stop_loss": order.stop_loss,
+                    "target": order.target,
+                    "score": eval_res.setup_quality_score,
+                    "is_live": bool(live_order_id),
+                    "live_note": f"Live order {live_order_id}" if live_order_id else (f"Simulated ({live_error_reason})" if live_error_reason else "Simulated")
+                })
             else:
-                skipped.append(f"{symbol}: {eval_res.signal}")
+                eval_entry["status"] = "REJECTED"
+                eval_entry["reason"] = sizing.rejection_reason or "Position sizing rejected by risk rules."
+                skipped.append(f"{symbol}: Sizing rejected - {eval_entry['reason']}")
+                evaluations.append(eval_entry)
         except Exception as e:
+            eval_entry["status"] = "ERROR"
+            eval_entry["reason"] = str(e)
             skipped.append(f"{symbol}: {str(e)}")
+            evaluations.append(eval_entry)
             
     return {
         "status": "COMPLETED",

@@ -504,35 +504,85 @@ export const MarketOpenAutoTradeCard: React.FC<MarketOpenAutoTradeProps> = ({
         </div>
 
         {evaluations.length > 0 ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2">
-            {evaluations.map((ev: any, idx: number) => {
-              const isHigh = ev.score >= 80;
-              return (
-                <div
-                  key={idx}
-                  onClick={() => onNavigateToChart && onNavigateToChart(ev.symbol)}
-                  className="p-2 rounded-lg bg-[#0E121A] border border-[#232936] hover:border-blue-500/40 cursor-pointer transition flex flex-col justify-between group"
-                >
-                  <div className="flex items-center justify-between text-xs font-bold text-white">
-                    <span>{ev.symbol}</span>
-                    <span className={`text-[10px] font-mono px-1 py-0.2 rounded ${
-                      isHigh ? 'bg-emerald-500/20 text-emerald-400 font-bold' : 'bg-gray-800 text-gray-400'
-                    }`}>
-                      {ev.score}/100
-                    </span>
+          <div className="space-y-2">
+            {openPositionsCount >= maxPositions && (
+              <div className="p-2 rounded-lg bg-amber-950/30 border border-amber-800/40 text-[11px] text-amber-300 flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <strong>Max Position Limit (3/3 active):</strong> Capital protection active. Additional setups (even with 80+ score) will not execute until an existing position is closed.
+                </span>
+                <span className="text-amber-400 font-mono text-[10px] shrink-0">Slots: 3/3 Full</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2">
+              {evaluations.map((ev: any, idx: number) => {
+                const isHigh = ev.score >= 80;
+                const status = ev.status || (ev.signal === 'BUY' || ev.signal === 'SELL' ? 'PENDING' : 'WAIT');
+                const reason = ev.reason || '';
+
+                return (
+                  <div
+                    key={idx}
+                    onClick={() => onNavigateToChart && onNavigateToChart(ev.symbol)}
+                    className="p-2.5 rounded-lg bg-[#0E121A] border border-[#232936] hover:border-blue-500/40 cursor-pointer transition flex flex-col justify-between group space-y-1.5"
+                    title={reason ? `${ev.symbol}: ${reason}` : undefined}
+                  >
+                    <div className="flex items-center justify-between text-xs font-bold text-white">
+                      <span>{ev.symbol}</span>
+                      <span className={`text-[10px] font-mono px-1 py-0.2 rounded ${
+                        isHigh ? 'bg-emerald-500/20 text-emerald-400 font-bold' : 'bg-gray-800 text-gray-400'
+                      }`}>
+                        {ev.score}/100
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className={`font-bold flex items-center gap-0.5 ${
+                        ev.signal === 'BUY' ? 'text-emerald-400' : ev.signal === 'SELL' ? 'text-rose-400' : 'text-gray-400'
+                      }`}>
+                        {ev.signal === 'BUY' ? <TrendingUp className="w-3 h-3" /> : ev.signal === 'SELL' ? <TrendingDown className="w-3 h-3" /> : null}
+                        {ev.signal}
+                      </span>
+                      <span className="text-[10px] text-blue-400 group-hover:underline">Chart ↗</span>
+                    </div>
+
+                    {/* Status & Reason Badge */}
+                    <div className="pt-1 border-t border-[#1C2230]">
+                      {status === 'EXECUTED' ? (
+                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold flex items-center justify-center gap-1">
+                          🟢 ENTERED {ev.quantity ? `(${ev.quantity})` : ''}
+                        </span>
+                      ) : status === 'SLOTS_FULL' ? (
+                        <span className="text-[9px] px-1 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20 font-medium flex items-center justify-center truncate" title={reason}>
+                          ⏸️ SLOTS FULL (3/3)
+                        </span>
+                      ) : status === 'BUYING_POWER_EXCEEDED' ? (
+                        <span className="text-[9px] px-1 py-0.5 rounded bg-rose-500/10 text-rose-400 border border-rose-500/20 font-medium flex items-center justify-center truncate" title={reason}>
+                          ⚠️ MARGIN NEEDED
+                        </span>
+                      ) : status === 'RISK_LIMIT_EXCEEDED' ? (
+                        <span className="text-[9px] px-1 py-0.5 rounded bg-rose-500/10 text-rose-400 border border-rose-500/20 font-medium flex items-center justify-center truncate" title={reason}>
+                          ⚠️ RISK &gt; BUFFER
+                        </span>
+                      ) : status === 'REJECTED' ? (
+                        <span className="text-[9px] px-1 py-0.5 rounded bg-rose-500/10 text-rose-400 border border-rose-500/20 font-medium flex items-center justify-center truncate" title={reason}>
+                          ⛔ REJECTED
+                        </span>
+                      ) : status === 'WATCHLIST' ? (
+                        <span className="text-[9px] px-1 py-0.5 rounded bg-gray-800 text-gray-400 font-medium flex items-center justify-center truncate" title={reason}>
+                          👁️ SCORE &lt; 70
+                        </span>
+                      ) : (
+                        <span className="text-[9px] px-1 py-0.5 rounded bg-gray-800/80 text-gray-500 font-medium flex items-center justify-center truncate" title={reason}>
+                          ⏳ NO SETUP
+                        </span>
+                      )}
+                    </div>
                   </div>
-                  <div className="flex items-center justify-between mt-1 text-[11px]">
-                    <span className={`font-bold flex items-center gap-0.5 ${
-                      ev.signal === 'BUY' ? 'text-emerald-400' : ev.signal === 'SELL' ? 'text-rose-400' : 'text-gray-400'
-                    }`}>
-                      {ev.signal === 'BUY' ? <TrendingUp className="w-3 h-3" /> : ev.signal === 'SELL' ? <TrendingDown className="w-3 h-3" /> : null}
-                      {ev.signal}
-                    </span>
-                    <span className="text-[10px] text-blue-400 group-hover:underline">Chart ↗</span>
-                  </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
         ) : (
           <p className="text-[11px] text-gray-400">
