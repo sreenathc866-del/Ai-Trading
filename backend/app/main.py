@@ -18,13 +18,15 @@ async def lifespan(app: FastAPI):
     logger.info(f"Starting {settings.PROJECT_NAME} v{settings.VERSION} [{settings.ENVIRONMENT}]")
     
     # Auto-initialize Angel One session on startup if credentials exist in Environment
-    if settings.ANGEL_API_KEY and settings.ANGEL_CLIENT_CODE:
+    api_key = settings.get_angel_api_key()
+    client_code = settings.get_angel_client_code()
+    if api_key and client_code:
         try:
             from app.services.broker.angel_live import angel_live_broker
-            angel_live_broker.api_key = settings.ANGEL_API_KEY
-            angel_live_broker.client_code = settings.ANGEL_CLIENT_CODE
-            angel_live_broker.password = settings.ANGEL_PASSWORD
-            angel_live_broker.totp_secret = settings.ANGEL_TOTP_SECRET
+            angel_live_broker.api_key = api_key
+            angel_live_broker.client_code = client_code
+            angel_live_broker.password = settings.get_angel_password()
+            angel_live_broker.totp_secret = settings.get_angel_totp_secret()
             success, msg = angel_live_broker.connect()
             logger.info(f"Startup Angel One session initialization: {msg}")
         except Exception as e:

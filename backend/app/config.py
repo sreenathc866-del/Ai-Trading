@@ -46,10 +46,27 @@ class Settings(BaseSettings):
     TERMINAL_PIN: str = "132003"
     JWT_SECRET: str = "ai-trading-terminal-secret-key-132003-secure"
 
-    # Angel One
+    # Angel One (Supports both ANGEL_* and ANGEL_ONE_* environment variable naming)
     ANGEL_API_KEY: str = ""
     ANGEL_CLIENT_CODE: str = ""
     ANGEL_PASSWORD: str = ""
     ANGEL_TOTP_SECRET: str = ""
+
+    ANGEL_ONE_API_KEY: str = ""
+    ANGEL_ONE_CLIENT_CODE: str = ""
+    ANGEL_ONE_PASSWORD: str = ""
+    ANGEL_ONE_TOTP_KEY: str = ""
+
+    def get_angel_api_key(self) -> str:
+        return self.ANGEL_API_KEY or self.ANGEL_ONE_API_KEY or ""
+
+    def get_angel_client_code(self) -> str:
+        return self.ANGEL_CLIENT_CODE or self.ANGEL_ONE_CLIENT_CODE or ""
+
+    def get_angel_password(self) -> str:
+        return self.ANGEL_PASSWORD or self.ANGEL_ONE_PASSWORD or ""
+
+    def get_angel_totp_secret(self) -> str:
+        return self.ANGEL_TOTP_SECRET or self.ANGEL_ONE_TOTP_KEY or ""
 
 settings = Settings()

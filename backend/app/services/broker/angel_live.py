@@ -22,10 +22,10 @@ class AngelOneLiveBroker(BaseBroker):
     """
 
     def __init__(self):
-        self.api_key = settings.ANGEL_API_KEY
-        self.client_code = settings.ANGEL_CLIENT_CODE
-        self.password = settings.ANGEL_PASSWORD
-        self.totp_secret = settings.ANGEL_TOTP_SECRET
+        self.api_key = settings.get_angel_api_key()
+        self.client_code = settings.get_angel_client_code()
+        self.password = settings.get_angel_password()
+        self.totp_secret = settings.get_angel_totp_secret()
         self.smart_api = None
         self.auth_token = None
         self.feed_token = None
@@ -39,6 +39,11 @@ class AngelOneLiveBroker(BaseBroker):
         Authenticates with Angel One SmartAPI using TOTP generation via pyotp.
         Returns: (success: bool, message: str)
         """
+        self.api_key = self.api_key or settings.get_angel_api_key()
+        self.client_code = self.client_code or settings.get_angel_client_code()
+        self.password = self.password or settings.get_angel_password()
+        self.totp_secret = self.totp_secret or settings.get_angel_totp_secret()
+
         if not (self.api_key and self.client_code and self.password and self.totp_secret):
             msg = "Angel One credentials missing. Please provide API Key, Client Code, MPIN and TOTP Secret."
             logger.warning(msg)
@@ -85,7 +90,11 @@ class AngelOneLiveBroker(BaseBroker):
     def get_funds(self) -> Dict[str, Any]:
         """
         Retrieves real account balance & margin limits from Angel One RMS.
+        Attempts auto-reconnect if credentials exist but session expired.
         """
+        if not self._connected and (settings.get_angel_api_key() and settings.get_angel_client_code()):
+            self.connect()
+
         if self._connected and self.smart_api:
             try:
                 res = self.smart_api.rmsLimit()
