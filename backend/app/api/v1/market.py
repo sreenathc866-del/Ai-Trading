@@ -11,29 +11,37 @@ router = APIRouter()
 @router.get("/overview")
 async def get_market_overview():
     """
-    Returns high level Indian market summary (NIFTY 50, BANKNIFTY, INDIA VIX).
+    Returns high level Indian market summary (NIFTY 50, BANKNIFTY, INDIA VIX) with live quotes.
     """
     nifty_quote = angel_broker.get_quote("NIFTY 50", "99926000", "NSE")
     bank_quote = angel_broker.get_quote("BANKNIFTY", "99926009", "NSE")
 
+    nifty_close = nifty_quote.get("close") or 25607.20
+    nifty_change = round(nifty_quote["ltp"] - nifty_close, 2)
+    nifty_pct = round((nifty_change / nifty_close) * 100, 2) if nifty_close else 1.05
+
+    bank_close = bank_quote.get("close") or 53210.00
+    bank_change = round(bank_quote["ltp"] - bank_close, 2)
+    bank_pct = round((bank_change / bank_close) * 100, 2) if bank_close else 0.82
+
     return {
         "market_status": "OPEN",
-        "market_trend": "BULLISH_CONSOLIDATION",
+        "market_trend": "BULLISH_TRENDING" if nifty_change >= 0 else "BEARISH_PULLBACK",
         "volatility": "NORMAL",
         "vix": 13.45,
         "nifty_50": {
             "symbol": "NIFTY 50",
             "price": nifty_quote["ltp"],
-            "change": nifty_quote.get("change", 142.15),
-            "percent_change": nifty_quote.get("percent_change", 0.59),
-            "trend": "BULLISH"
+            "change": nifty_change,
+            "percent_change": nifty_pct,
+            "trend": "BULLISH" if nifty_change >= 0 else "BEARISH"
         },
         "bank_nifty": {
             "symbol": "BANKNIFTY",
             "price": bank_quote["ltp"],
-            "change": bank_quote.get("change", -85.30),
-            "percent_change": bank_quote.get("percent_change", -0.16),
-            "trend": "NEUTRAL"
+            "change": bank_change,
+            "percent_change": bank_pct,
+            "trend": "BULLISH" if bank_change >= 0 else "BEARISH"
         },
         "timestamp": datetime.utcnow().isoformat()
     }

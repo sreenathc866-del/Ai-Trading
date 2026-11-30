@@ -326,19 +326,25 @@ export const App: React.FC = () => {
     return () => { active = false; };
   }, [filterTrend]);
 
-  // Real-time live polling for open paper positions (updates LTP and P&L dynamically every 3s)
+  // Real-time live polling for Market Overview (NIFTY 50, BANKNIFTY) and open paper positions
   useEffect(() => {
     if (!isAuthenticated) return;
     const interval = setInterval(async () => {
       try {
-        const summary = await api.getPaperTradingSummary();
+        const [overview, summary] = await Promise.all([
+          api.getMarketOverview().catch(() => null),
+          api.getPaperTradingSummary().catch(() => null)
+        ]);
+        if (overview) {
+          setMarket(overview);
+        }
         if (summary && summary.open_positions) {
           setPaperPositions(summary.open_positions);
         }
       } catch (e) {
         // quiet background refresh
       }
-    }, 3000);
+    }, 2000);
     return () => clearInterval(interval);
   }, [isAuthenticated]);
 
