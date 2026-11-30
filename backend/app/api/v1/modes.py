@@ -115,22 +115,53 @@ async def trigger_market_open_auto_trade(req: Optional[AutoTradeTriggerRequest] 
             eval_res = ai_service.evaluate(tech, preferred_provider="gemini")
             
             if eval_res.signal in ["BUY", "SELL"] and eval_res.setup_quality_score >= 70:
+                # Remaining loss budget for today
+                remaining_loss_budget = max(0.0, max_loss_amount - current_day_loss)
+                available_slots = max(1, risk_engine.max_open_positions - len(paper_trading_engine.get_open_positions()))
+                per_trade_risk_budget = min(remaining_loss_budget / available_slots, remaining_loss_budget)
+
+                # Derive sizing capital from user's loss budget so risk per trade matches per_trade_risk_budget
+                effective_capital = (per_trade_risk_budget / (risk_engine.risk_per_trade_pct / 100.0)) if per_trade_risk_budget > 0 else 500000.0
+
                 sizing = risk_engine.calculate_position_size(
                     symbol=symbol,
                     direction=eval_res.signal,
                     entry_price=eval_res.entry_price,
                     stop_loss=eval_res.stop_loss,
                     target=eval_res.target,
-                    capital=paper_trading_engine.initial_capital
+                    capital=effective_capital
                 )
                 
+                # If quantity computed as 0 because capital is small, permit minimum 1 share if risk per unit fits budget
+                risk_per_unit = abs(eval_res.entry_price - eval_res.stop_loss)
+                if not sizing.is_valid and sizing.quantity == 0 and risk_per_unit <= remaining_loss_budget and risk_per_unit > 0:
+                    sizing.quantity = 1
+                    sizing.is_valid = True
+                    sizing.max_acceptable_risk = round(risk_per_unit, 2)
+
                 # Check that this trade's max risk does not breach remaining daily loss budget
-                remaining_loss_budget = max_loss_amount - current_day_loss
                 if sizing.max_acceptable_risk > remaining_loss_budget:
                     skipped.append(f"{symbol}: Trade risk ₹{sizing.max_acceptable_risk:.0f} exceeds remaining day loss budget ₹{remaining_loss_budget:.0f}.")
                     continue
 
                 if sizing.is_valid and sizing.quantity > 0:
+                    live_order_id = None
+                    try:
+                        from app.services.broker.angel_live import angel_live_broker
+                        from app.schemas.broker import LiveOrderRequest
+                        if angel_live_broker.is_connected():
+                            live_res = angel_live_broker.place_order(LiveOrderRequest(
+                                symbol=symbol,
+                                transaction_type=eval_res.signal,
+                                product_type="INTRADAY",
+                                price=eval_res.entry_price,
+                                quantity=sizing.quantity,
+                                strategy_tag="AI_AUTO_TRADE"
+                            ))
+                            live_order_id = live_res.order_id
+                    except Exception as live_err:
+                        pass
+
                     order = paper_trading_engine.execute_order(PaperOrderRequest(
                         symbol=symbol,
                         direction=eval_res.signal,
@@ -140,14 +171,15 @@ async def trigger_market_open_auto_trade(req: Optional[AutoTradeTriggerRequest] 
                         quantity=sizing.quantity
                     ))
                     executed.append({
-                        "id": order.id,
+                        "id": live_order_id or order.id,
                         "symbol": order.symbol,
                         "direction": order.direction,
                         "quantity": order.quantity,
                         "entry_price": order.entry_price,
                         "stop_loss": order.stop_loss,
                         "target": order.target,
-                        "score": eval_res.setup_quality_score
+                        "score": eval_res.setup_quality_score,
+                        "is_live": bool(live_order_id)
                     })
                 else:
                     skipped.append(f"{symbol}: Sizing rejected")

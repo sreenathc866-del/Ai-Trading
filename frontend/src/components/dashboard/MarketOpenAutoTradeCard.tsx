@@ -39,14 +39,23 @@ export const MarketOpenAutoTradeCard: React.FC<MarketOpenAutoTradeProps> = ({
   executionMode = "MANUAL",
   onModeChange
 }) => {
-  const [isRunning, setIsRunning] = useState(executionMode === "AUTOMATIC");
+  const [isRunning, setIsRunning] = useState<boolean>(() => {
+    const saved = localStorage.getItem('ai_auto_trade_running');
+    if (saved !== null) return saved === 'true';
+    return executionMode === "AUTOMATIC";
+  });
   const [isTriggering, setIsTriggering] = useState(false);
-  const [lastMessage, setLastMessage] = useState<string | null>(null);
+  const [lastMessage, setLastMessage] = useState<string | null>(() => {
+    return localStorage.getItem('ai_auto_trade_last_msg');
+  });
   const [lastExecutedCount, setLastExecutedCount] = useState<number>(0);
+  const [secondsUntilNextScan, setSecondsUntilNextScan] = useState<number>(60);
 
-  // Default is strictly 0 at opening time (never 2000)
   const [lossUnit, setLossUnit] = useState<'INR' | 'PCT'>('INR');
-  const [maxLossAmount, setMaxLossAmount] = useState<number>(0);
+  const [maxLossAmount, setMaxLossAmount] = useState<number>(() => {
+    const saved = localStorage.getItem('ai_auto_trade_max_loss');
+    return saved ? Number(saved) : 200; // default to ₹200 if saved or first visit
+  });
   const [customPct, setCustomPct] = useState<number>(0);
 
   const effectiveLossAmountInRupees = lossUnit === 'INR' 
@@ -63,15 +72,78 @@ export const MarketOpenAutoTradeCard: React.FC<MarketOpenAutoTradeProps> = ({
   const isLossLimitBreached = isLossConfigured && currentDrawdown >= effectiveLossAmountInRupees;
   const remainingLossBuffer = isLossConfigured ? Math.max(0, effectiveLossAmountInRupees - currentDrawdown) : 0;
 
+  const handleSetMaxLoss = (val: number) => {
+    setMaxLossAmount(val);
+    localStorage.setItem('ai_auto_trade_max_loss', val.toString());
+  };
+
   React.useEffect(() => {
-    setIsRunning(executionMode === 'AUTOMATIC');
+    if (executionMode === 'AUTOMATIC' && !isRunning) {
+      setIsRunning(true);
+      localStorage.setItem('ai_auto_trade_running', 'true');
+    }
   }, [executionMode]);
+
+  const executeAutoScan = async () => {
+    if (isTriggering || isLossLimitBreached || !isLossConfigured) return;
+    setIsTriggering(true);
+    try {
+      const res = await api.triggerAutoTrade({
+        max_acceptable_loss: effectiveLossAmountInRupees,
+        max_loss_type: 'AMOUNT'
+      });
+
+      if (res.status === 'DAILY_LOSS_LIMIT_REACHED' || res.status === 'BLOCKED_BY_RISK_GUARD') {
+        setIsRunning(false);
+        localStorage.setItem('ai_auto_trade_running', 'false');
+        if (onModeChange) onModeChange("MANUAL");
+      }
+
+      setLastExecutedCount(res.executed_count || 0);
+      setLastMessage(res.message);
+      localStorage.setItem('ai_auto_trade_last_msg', res.message);
+
+      if (onUpdateDailyLossLimitPct && totalCapital > 0) {
+        const computedPct = Math.round((effectiveLossAmountInRupees / totalCapital) * 1000) / 10;
+        onUpdateDailyLossLimitPct(computedPct);
+      }
+
+      if (onTradeExecuted) {
+        onTradeExecuted();
+      }
+    } catch (err: any) {
+      const errMsg = err?.message || "Auto-scan completed with no entries.";
+      setLastMessage(errMsg);
+      localStorage.setItem('ai_auto_trade_last_msg', errMsg);
+    } finally {
+      setIsTriggering(false);
+    }
+  };
+
+  // Continuous background auto-scan loop every 60 seconds
+  React.useEffect(() => {
+    if (!isRunning || !isLossConfigured || isLossLimitBreached) return;
+
+    const timer = setInterval(() => {
+      setSecondsUntilNextScan((prev) => {
+        if (prev <= 1) {
+          executeAutoScan();
+          return 60;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => clearInterval(timer);
+  }, [isRunning, isLossConfigured, isLossLimitBreached, effectiveLossAmountInRupees]);
 
   const handleToggleAutoTrade = async () => {
     if (isRunning) {
       setIsRunning(false);
+      localStorage.setItem('ai_auto_trade_running', 'false');
       if (onModeChange) onModeChange("MANUAL");
       setLastMessage("Daily auto-trade paused. Orders will now require manual entry.");
+      localStorage.setItem('ai_auto_trade_last_msg', "Daily auto-trade paused. Orders will now require manual entry.");
       return;
     }
 
@@ -85,38 +157,13 @@ export const MarketOpenAutoTradeCard: React.FC<MarketOpenAutoTradeProps> = ({
       return;
     }
 
-    setIsTriggering(true);
-    setLastMessage(null);
-    try {
-      const res = await api.triggerAutoTrade({
-        max_acceptable_loss: effectiveLossAmountInRupees,
-        max_loss_type: 'AMOUNT'
-      });
+    setIsRunning(true);
+    localStorage.setItem('ai_auto_trade_running', 'true');
+    if (onModeChange) onModeChange("AUTOMATIC");
+    setSecondsUntilNextScan(60);
 
-      if (res.status === 'DAILY_LOSS_LIMIT_REACHED' || res.status === 'BLOCKED_BY_RISK_GUARD') {
-        setIsRunning(false);
-        if (onModeChange) onModeChange("MANUAL");
-      } else {
-        setIsRunning(true);
-        if (onModeChange) onModeChange("AUTOMATIC");
-      }
-
-      setLastExecutedCount(res.executed_count || 0);
-      setLastMessage(res.message);
-
-      if (onUpdateDailyLossLimitPct && totalCapital > 0) {
-        const computedPct = Math.round((effectiveLossAmountInRupees / totalCapital) * 1000) / 10;
-        onUpdateDailyLossLimitPct(computedPct);
-      }
-
-      if (onTradeExecuted) {
-        onTradeExecuted();
-      }
-    } catch (err: any) {
-      setLastMessage(err?.message || "Failed to trigger market open auto-trade.");
-    } finally {
-      setIsTriggering(false);
-    }
+    // Immediate initial scan
+    await executeAutoScan();
   };
 
   return (
@@ -146,7 +193,7 @@ export const MarketOpenAutoTradeCard: React.FC<MarketOpenAutoTradeProps> = ({
                   : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
               }`}>
                 {isRunning 
-                  ? '🟢 ACTIVE & TRADING' 
+                  ? `🟢 ACTIVE & TRADING (${secondsUntilNextScan}s)` 
                   : isLossLimitBreached 
                   ? '⛔ LOSS LIMIT REACHED' 
                   : !isLossConfigured
@@ -269,7 +316,7 @@ export const MarketOpenAutoTradeCard: React.FC<MarketOpenAutoTradeProps> = ({
                 onChange={(e) => {
                   const val = parseFloat(e.target.value) || 0;
                   if (lossUnit === 'INR') {
-                    setMaxLossAmount(val);
+                    handleSetMaxLoss(val);
                     if (totalCapital > 0 && onUpdateDailyLossLimitPct) {
                       onUpdateDailyLossLimitPct(Math.round((val / totalCapital) * 1000) / 10);
                     }
@@ -292,12 +339,12 @@ export const MarketOpenAutoTradeCard: React.FC<MarketOpenAutoTradeProps> = ({
             <div className="flex items-center gap-1.5 flex-wrap">
               {lossUnit === 'INR' ? (
                 <>
-                  {[500, 1000, 2000, 5000].map((amt) => (
+                  {[200, 500, 1000, 2000, 5000].map((amt) => (
                     <button
                       key={amt}
                       type="button"
                       disabled={isRunning}
-                      onClick={() => setMaxLossAmount(amt)}
+                      onClick={() => handleSetMaxLoss(amt)}
                       className={`px-2.5 py-1.5 rounded-lg text-xs font-mono font-bold transition border ${
                         maxLossAmount === amt
                           ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'

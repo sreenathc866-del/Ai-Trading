@@ -158,7 +158,13 @@ export const App: React.FC = () => {
   };
 
   // Phase 9 Trading Mode State
-  const [executionMode, setExecutionMode] = useState<ExecutionMode>("MANUAL");
+  const [executionMode, setExecutionModeState] = useState<ExecutionMode>(() => {
+    return (localStorage.getItem('ai_execution_mode') as ExecutionMode) || "MANUAL";
+  });
+  const setExecutionMode = (mode: ExecutionMode) => {
+    setExecutionModeState(mode);
+    localStorage.setItem('ai_execution_mode', mode);
+  };
   const [pendingApprovals, setPendingApprovals] = useState<PendingTradeApproval[]>([]);
 
   // Phase 5 & 6 States
@@ -1158,9 +1164,9 @@ export const App: React.FC = () => {
               </div>
 
               {/* Interactive TradingView Lightweight Candlestick Chart */}
-              <LightweightCandleChart 
-                symbol={selectedSymbol} 
-                candles={candles} 
+              <LightweightCandleChart
+                symbol={selectedSymbol}
+                candles={candles}
                 timeframe={selectedTimeframe}
                 onTimeframeChange={(tf) => setSelectedTimeframe(tf)}
                 isLoading={isLoadingCandles}
