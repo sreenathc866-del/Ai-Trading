@@ -99,31 +99,48 @@ async def trigger_market_open_auto_trade(req: Optional[AutoTradeTriggerRequest] 
             "executed": []
         }
 
+    from concurrent.futures import ThreadPoolExecutor
+
     symbols = [s for s, m in NSE_STOCKS_REGISTRY.items() if not m.get("is_index")]
-    
-    for symbol in symbols:
+
+    def _eval_stock(sym: str):
+        m = get_symbol_meta(sym)
+        if not m:
+            return None
+        try:
+            d = angel_broker.get_historical_data(sym, m["token"], m["exchange"], "FIFTEEN_MINUTE")
+            t = technical_engine.analyze_stock(sym, d)
+            e = ai_service.evaluate(t, preferred_provider="gemini")
+            return (sym, m, e)
+        except Exception as err:
+            return (sym, m, err)
+
+    with ThreadPoolExecutor(max_workers=6) as executor:
+        scan_results = list(executor.map(_eval_stock, symbols))
+
+    for item in scan_results:
+        if not item:
+            continue
+        symbol, meta, eval_res = item
+
+        if isinstance(eval_res, Exception) or not hasattr(eval_res, "signal"):
+            skipped.append(f"{symbol}: {str(eval_res)}")
+            continue
+
+        evaluations.append({
+            "symbol": symbol,
+            "signal": eval_res.signal,
+            "score": eval_res.setup_quality_score,
+            "entry_price": eval_res.entry_price,
+            "stop_loss": eval_res.stop_loss,
+            "target": eval_res.target
+        })
+
         if len(paper_trading_engine.get_open_positions()) >= risk_engine.max_open_positions:
             skipped.append(f"{symbol}: Max open positions ({risk_engine.max_open_positions}) reached.")
-            break
-            
-        meta = get_symbol_meta(symbol)
-        if not meta:
             continue
             
         try:
-            df = angel_broker.get_historical_data(symbol, meta["token"], meta["exchange"], "FIFTEEN_MINUTE")
-            tech = technical_engine.analyze_stock(symbol, df)
-            eval_res = ai_service.evaluate(tech, preferred_provider="gemini")
-            
-            evaluations.append({
-                "symbol": symbol,
-                "signal": eval_res.signal,
-                "score": eval_res.setup_quality_score,
-                "entry_price": eval_res.entry_price,
-                "stop_loss": eval_res.stop_loss,
-                "target": eval_res.target
-            })
-            
             if eval_res.signal in ["BUY", "SELL"] and eval_res.setup_quality_score >= 70:
                 # Remaining loss budget for today
                 remaining_loss_budget = max(0.0, max_loss_amount - current_day_loss)
