@@ -57,7 +57,20 @@ export const PaperPositionsTable: React.FC<PaperPositionsTableProps> = ({ positi
                 const isProfit = pos.unrealized_pnl >= 0;
                 return (
                   <tr key={pos.id} className="hover:bg-gray-800/30">
-                    <td className="py-3 font-bold text-white">{pos.symbol}</td>
+                    <td className="py-3 font-bold text-white">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span>{pos.symbol}</span>
+                        {pos.strategy_name?.includes('MANUAL') ? (
+                          <span className="text-[9px] bg-blue-500/20 text-blue-300 border border-blue-500/30 px-1.5 py-0.5 rounded font-mono font-bold">
+                            👤 MANUAL
+                          </span>
+                        ) : (
+                          <span className="text-[9px] bg-purple-500/20 text-purple-300 border border-purple-500/30 px-1.5 py-0.5 rounded font-mono font-bold">
+                            🤖 AI AUTO
+                          </span>
+                        )}
+                      </div>
+                    </td>
                     <td className="py-3">
                       <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${
                         pos.direction === 'BUY'

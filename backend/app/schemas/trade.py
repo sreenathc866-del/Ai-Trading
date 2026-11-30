@@ -26,6 +26,7 @@ class PaperPosition(BaseModel):
     slippage_cost: float
     brokerage_cost: float
     status: str = Field(default="OPEN", description="'OPEN', 'CLOSED'")
+    strategy_name: Optional[str] = Field(default="AI_AUTO_TRADE", description="Source of trade: AI_AUTO_TRADE or MANUAL")
     exit_price: Optional[float] = None
     realized_pnl: Optional[float] = None
     exit_reason: Optional[str] = None # 'TARGET_HIT', 'STOP_LOSS_HIT', 'MANUAL_CLOSE', 'EMERGENCY_STOP'

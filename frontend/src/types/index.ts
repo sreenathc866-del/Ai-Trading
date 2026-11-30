@@ -126,6 +126,7 @@ export interface PaperPosition {
   slippage_cost: number;
   brokerage_cost: number;
   status: "OPEN" | "CLOSED";
+  strategy_name?: string;
   exit_price?: number;
   realized_pnl?: number;
   exit_reason?: string;

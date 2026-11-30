@@ -326,6 +326,22 @@ export const App: React.FC = () => {
     return () => { active = false; };
   }, [filterTrend]);
 
+  // Real-time live polling for open paper positions (updates LTP and P&L dynamically every 3s)
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const interval = setInterval(async () => {
+      try {
+        const summary = await api.getPaperTradingSummary();
+        if (summary && summary.open_positions) {
+          setPaperPositions(summary.open_positions);
+        }
+      } catch (e) {
+        // quiet background refresh
+      }
+    }, 3000);
+    return () => clearInterval(interval);
+  }, [isAuthenticated]);
+
   // Load Real Technical Diagnostics, Candles & AI Signals for Selected Symbol & Timeframe
   useEffect(() => {
     let active = true;

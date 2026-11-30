@@ -139,6 +139,26 @@ async def trigger_market_open_auto_trade(req: Optional[AutoTradeTriggerRequest] 
                     sizing.is_valid = True
                     sizing.max_acceptable_risk = round(risk_per_unit, 2)
 
+                # Affordability check based on account balance (e.g. ₹1,000) with Intraday 5x leverage
+                from app.services.broker.angel_live import angel_live_broker
+                real_funds = angel_live_broker.get_funds() if angel_live_broker.is_connected() else None
+                real_balance = real_funds.get("net", 0.0) if real_funds else 0.0
+                account_capital = real_balance if real_balance > 0 else 1000.0
+
+                slot_margin = account_capital / available_slots
+                max_exposure = slot_margin * 5.0 # 5x Intraday MIS leverage
+                max_affordable_qty = int(max_exposure / eval_res.entry_price)
+
+                if max_affordable_qty <= 0:
+                    if (account_capital * 5.0) >= eval_res.entry_price:
+                        max_affordable_qty = 1
+                    else:
+                        skipped.append(f"{symbol}: Price ₹{eval_res.entry_price:.0f} exceeds buying power.")
+                        continue
+
+                sizing.quantity = min(sizing.quantity, max_affordable_qty)
+                sizing.total_exposure = round(sizing.quantity * eval_res.entry_price, 2)
+
                 # Check that this trade's max risk does not breach remaining daily loss budget
                 if sizing.max_acceptable_risk > remaining_loss_budget:
                     skipped.append(f"{symbol}: Trade risk ₹{sizing.max_acceptable_risk:.0f} exceeds remaining day loss budget ₹{remaining_loss_budget:.0f}.")
@@ -168,7 +188,8 @@ async def trigger_market_open_auto_trade(req: Optional[AutoTradeTriggerRequest] 
                         entry_price=eval_res.entry_price,
                         stop_loss=eval_res.stop_loss,
                         target=eval_res.target,
-                        quantity=sizing.quantity
+                        quantity=sizing.quantity,
+                        strategy_name="AI_AUTO_TRADE"
                     ))
                     executed.append({
                         "id": live_order_id or order.id,
