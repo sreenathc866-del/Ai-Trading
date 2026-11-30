@@ -19,7 +19,7 @@ import type {
 // fallback to relative '/api/v1' instead of localhost:8000
 const BASE_URL = import.meta.env.VITE_BACKEND_API_URL || (typeof window !== 'undefined' && window.location.origin ? `${window.location.origin}/api/v1` : 'http://localhost:8000/api/v1');
 
-async function fetchJson<T>(url: string, options?: RequestInit, fallback?: T, timeoutMs: number = 25000): Promise<T> {
+async function fetchJson<T>(url: string, options?: RequestInit, fallback?: T | null, timeoutMs: number = 25000): Promise<T> {
   try {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
@@ -40,7 +40,7 @@ async function fetchJson<T>(url: string, options?: RequestInit, fallback?: T, ti
     return (await res.json()) as T;
   } catch (error: any) {
     console.warn(`Fetch error for ${url}:`, error);
-    if (fallback !== undefined) {
+    if (fallback !== undefined && fallback !== null) {
       return fallback;
     }
     if (error?.name === 'AbortError' || error?.message?.includes('aborted')) {
@@ -286,11 +286,20 @@ export const api = {
     executed: any[];
     max_loss_limit?: number;
     skipped_sample?: string[];
+    evaluations?: any[];
   }> {
-    return fetchJson(`${BASE_URL}/modes/trigger-auto-trade`, {
+    return fetchJson<{
+      status: string;
+      message: string;
+      executed_count: number;
+      executed: any[];
+      max_loss_limit?: number;
+      skipped_sample?: string[];
+      evaluations?: any[];
+    }>(`${BASE_URL}/modes/trigger-auto-trade`, {
       method: "POST",
       body: params ? JSON.stringify(params) : undefined
-    });
+    }, null, 60000);
   },
 
   async executeLiveOrder(order: {

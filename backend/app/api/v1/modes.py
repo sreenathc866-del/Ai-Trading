@@ -59,6 +59,7 @@ async def trigger_market_open_auto_trade(req: Optional[AutoTradeTriggerRequest] 
 
     executed = []
     skipped = []
+    evaluations = []
 
     # Apply user-specified acceptable daily loss limit if provided
     capital = paper_trading_engine.initial_capital
@@ -113,6 +114,15 @@ async def trigger_market_open_auto_trade(req: Optional[AutoTradeTriggerRequest] 
             df = angel_broker.get_historical_data(symbol, meta["token"], meta["exchange"], "FIFTEEN_MINUTE")
             tech = technical_engine.analyze_stock(symbol, df)
             eval_res = ai_service.evaluate(tech, preferred_provider="gemini")
+            
+            evaluations.append({
+                "symbol": symbol,
+                "signal": eval_res.signal,
+                "score": eval_res.setup_quality_score,
+                "entry_price": eval_res.entry_price,
+                "stop_loss": eval_res.stop_loss,
+                "target": eval_res.target
+            })
             
             if eval_res.signal in ["BUY", "SELL"] and eval_res.setup_quality_score >= 70:
                 # Remaining loss budget for today
@@ -220,5 +230,6 @@ async def trigger_market_open_auto_trade(req: Optional[AutoTradeTriggerRequest] 
         "message": f"Market Open Auto-Scan executed. {len(executed)} trades opened, {len(skipped)} setups evaluated.",
         "executed_count": len(executed),
         "executed": executed,
-        "skipped_sample": skipped[:4]
+        "skipped_sample": skipped[:4],
+        "evaluations": evaluations
     }

@@ -9,7 +9,11 @@ import {
   Clock, 
   AlertTriangle,
   ShieldAlert,
-  Lock
+  Lock,
+  Cpu,
+  ChevronRight,
+  TrendingUp,
+  TrendingDown
 } from 'lucide-react';
 import { api } from '../../services/api';
 
@@ -26,6 +30,7 @@ interface MarketOpenAutoTradeProps {
   onUpdateDailyLossLimitPct?: (val: number) => void;
   executionMode?: ExecutionMode;
   onModeChange?: (mode: ExecutionMode) => void;
+  onNavigateToChart?: (sym?: string) => void;
 }
 
 export const MarketOpenAutoTradeCard: React.FC<MarketOpenAutoTradeProps> = ({
@@ -37,7 +42,8 @@ export const MarketOpenAutoTradeCard: React.FC<MarketOpenAutoTradeProps> = ({
   todayRealizedPnl = 0,
   onUpdateDailyLossLimitPct,
   executionMode = "MANUAL",
-  onModeChange
+  onModeChange,
+  onNavigateToChart
 }) => {
   const [isRunning, setIsRunning] = useState<boolean>(() => {
     const saved = localStorage.getItem('ai_auto_trade_running');
@@ -50,6 +56,13 @@ export const MarketOpenAutoTradeCard: React.FC<MarketOpenAutoTradeProps> = ({
   });
   const [lastExecutedCount, setLastExecutedCount] = useState<number>(0);
   const [secondsUntilNextScan, setSecondsUntilNextScan] = useState<number>(60);
+  const [evaluations, setEvaluations] = useState<any[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('ai_auto_trade_evals') || '[]');
+    } catch {
+      return [];
+    }
+  });
 
   const [lossUnit, setLossUnit] = useState<'INR' | 'PCT'>('INR');
   const [maxLossAmount, setMaxLossAmount] = useState<number>(() => {
@@ -102,6 +115,11 @@ export const MarketOpenAutoTradeCard: React.FC<MarketOpenAutoTradeProps> = ({
       setLastExecutedCount(res.executed_count || 0);
       setLastMessage(res.message);
       localStorage.setItem('ai_auto_trade_last_msg', res.message);
+
+      if (res.evaluations && res.evaluations.length > 0) {
+        setEvaluations(res.evaluations);
+        localStorage.setItem('ai_auto_trade_evals', JSON.stringify(res.evaluations));
+      }
 
       if (onUpdateDailyLossLimitPct && totalCapital > 0) {
         const computedPct = Math.round((effectiveLossAmountInRupees / totalCapital) * 1000) / 10;
@@ -463,6 +481,65 @@ export const MarketOpenAutoTradeCard: React.FC<MarketOpenAutoTradeProps> = ({
           <span>{lastMessage}</span>
         </div>
       )}
+
+      {/* AI Live Analysis Grid & Direct Chart Button */}
+      <div className="mt-4 pt-3.5 border-t border-[#232936] flex flex-col space-y-3">
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <div className="flex items-center gap-1.5 text-xs font-bold text-gray-300">
+            <Cpu className="w-4 h-4 text-purple-400" />
+            <span>AI LIVE SCAN CONSOLE</span>
+            <span className="text-[10px] text-gray-500 font-normal">
+              ({evaluations.length > 0 ? `${evaluations.length} setups evaluated` : 'Scanning top NSE equities'})
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onNavigateToChart && onNavigateToChart()}
+            className="flex items-center gap-1 px-3 py-1 rounded-lg bg-blue-600/20 text-blue-400 hover:bg-blue-600/30 border border-blue-500/30 text-xs font-semibold transition"
+          >
+            <span>Open AI Chart Analyser</span>
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        {evaluations.length > 0 ? (
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2">
+            {evaluations.map((ev: any, idx: number) => {
+              const isHigh = ev.score >= 80;
+              return (
+                <div
+                  key={idx}
+                  onClick={() => onNavigateToChart && onNavigateToChart(ev.symbol)}
+                  className="p-2 rounded-lg bg-[#0E121A] border border-[#232936] hover:border-blue-500/40 cursor-pointer transition flex flex-col justify-between group"
+                >
+                  <div className="flex items-center justify-between text-xs font-bold text-white">
+                    <span>{ev.symbol}</span>
+                    <span className={`text-[10px] font-mono px-1 py-0.2 rounded ${
+                      isHigh ? 'bg-emerald-500/20 text-emerald-400 font-bold' : 'bg-gray-800 text-gray-400'
+                    }`}>
+                      {ev.score}/100
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between mt-1 text-[11px]">
+                    <span className={`font-bold flex items-center gap-0.5 ${
+                      ev.signal === 'BUY' ? 'text-emerald-400' : ev.signal === 'SELL' ? 'text-rose-400' : 'text-gray-400'
+                    }`}>
+                      {ev.signal === 'BUY' ? <TrendingUp className="w-3 h-3" /> : ev.signal === 'SELL' ? <TrendingDown className="w-3 h-3" /> : null}
+                      {ev.signal}
+                    </span>
+                    <span className="text-[10px] text-blue-400 group-hover:underline">Chart ↗</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="text-[11px] text-gray-400">
+            Tap <strong>"Open AI Chart Analyser"</strong> to view real-time TradingView charts, AI indicators (EMA, RSI, MACD), and Gemini signal evaluations.
+          </p>
+        )}
+      </div>
     </div>
   );
 };

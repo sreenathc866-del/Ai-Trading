@@ -886,6 +886,10 @@ export const App: React.FC = () => {
                 onUpdateDailyLossLimitPct={(val) => setDailyLossLimitPct(val)}
                 executionMode={executionMode}
                 onModeChange={(mode) => setExecutionMode(mode)}
+                onNavigateToChart={(sym) => {
+                  if (sym) setSelectedSymbol(sym);
+                  setActiveTab("chart");
+                }}
                 onTradeExecuted={async () => {
                   try {
                     const updated = await api.getPaperTradingSummary();
