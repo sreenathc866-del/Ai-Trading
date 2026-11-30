@@ -170,17 +170,23 @@ async def trigger_market_open_auto_trade(req: Optional[AutoTradeTriggerRequest] 
                         from app.services.broker.angel_live import angel_live_broker
                         from app.schemas.broker import LiveOrderRequest
                         if angel_live_broker.is_connected():
+                            trading_sym = f"{symbol}-EQ" if not symbol.endswith("-EQ") else symbol
                             live_res = angel_live_broker.place_order(LiveOrderRequest(
-                                symbol=symbol,
+                                symbol=trading_sym,
+                                token=str(meta.get("token", "")),
+                                exchange=meta.get("exchange", "NSE"),
                                 transaction_type=eval_res.signal,
+                                order_type="LIMIT",
                                 product_type="INTRADAY",
                                 price=eval_res.entry_price,
                                 quantity=sizing.quantity,
+                                stop_loss=eval_res.stop_loss,
+                                target=eval_res.target,
                                 strategy_tag="AI_AUTO_TRADE"
                             ))
                             live_order_id = live_res.order_id
                     except Exception as live_err:
-                        pass
+                        logger.error(f"Failed to place live Angel One order for {symbol}: {live_err}")
 
                     order = paper_trading_engine.execute_order(PaperOrderRequest(
                         symbol=symbol,

@@ -230,7 +230,7 @@ class AngelOneLiveBroker(BaseBroker):
                     "ordertype": req.order_type.upper(),
                     "producttype": "INTRADAY" if req.product_type == "INTRADAY" else "DELIVERY",
                     "duration": "DAY",
-                    "price": str(req.price),
+                    "price": "0" if req.order_type.upper() == "MARKET" else str(req.price),
                     "triggerprice": str(req.trigger_price or 0.0),
                     "quantity": str(req.quantity),
                     "ordertag": req.strategy_tag or "AI_AUTO_V1" # SEBI algo tag
