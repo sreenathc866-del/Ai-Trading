@@ -272,50 +272,99 @@ class AngelOneLiveBroker(BaseBroker):
             ):
                 raise ValueError(f"Duplicate order rejected: An identical order for {req.symbol} was placed within the last 10s.")
 
-        # Step 3: Format Order for Angel One API (or sandboxed sandbox fallback)
+        # Step 3: Format Order for Angel One API
+        if not self._connected and (settings.get_angel_api_key() and settings.get_angel_client_code()):
+            self.connect()
+
         if self._connected and self.smart_api:
             try:
+                # Ensure valid NSE equity symbol and token mapping
+                clean_sym = req.symbol.upper().strip()
+                base_sym = clean_sym[:-3] if clean_sym.endswith("-EQ") else clean_sym
+                meta = NSE_STOCKS_REGISTRY.get(base_sym)
+                resolved_symbol = req.symbol if req.symbol.endswith("-EQ") else (meta["symbol"] if meta else f"{base_sym}-EQ")
+                resolved_token = str(req.token) if (req.token and str(req.token) != "0") else (str(meta["token"]) if meta else "")
+
+                if not resolved_token:
+                    raise ValueError(f"Missing NSE symbol token for {req.symbol}.")
+
+                raw_tag = (req.strategy_tag or "AIAUTO").replace("_", "")[:20]
                 order_params = {
                     "variety": "NORMAL",
-                    "tradingsymbol": req.symbol,
-                    "symboltoken": req.token,
+                    "tradingsymbol": resolved_symbol,
+                    "symboltoken": resolved_token,
                     "transactiontype": req.transaction_type.upper(),
                     "exchange": req.exchange.upper(),
                     "ordertype": req.order_type.upper(),
                     "producttype": "INTRADAY" if req.product_type == "INTRADAY" else "DELIVERY",
                     "duration": "DAY",
-                    "price": "0" if req.order_type.upper() == "MARKET" else str(req.price),
-                    "triggerprice": str(req.trigger_price or 0.0),
+                    "price": "0" if req.order_type.upper() == "MARKET" else str(round(req.price, 2)),
+                    "squareoff": "0",
+                    "stoploss": "0",
                     "quantity": str(req.quantity),
-                    "ordertag": req.strategy_tag or "AI_AUTO_V1" # SEBI algo tag
+                    "ordertag": raw_tag
                 }
+                if req.trigger_price and req.trigger_price > 0:
+                    order_params["triggerprice"] = str(round(req.trigger_price, 2))
 
-                response = self.smart_api.placeOrder(order_params)
-                if response and response.get("status"):
-                    broker_order_id = response.get("data", {}).get("orderid", f"AO_{uuid.uuid4().hex[:8].upper()}")
+                def _submit_to_broker(params: Dict[str, Any]):
+                    if hasattr(self.smart_api, "placeOrderFullResponse"):
+                        return self.smart_api.placeOrderFullResponse(params)
+                    return self.smart_api.placeOrder(params)
+
+                response = _submit_to_broker(order_params)
+
+                # If session expired, re-authenticate once and retry
+                if isinstance(response, dict) and not response.get("status"):
+                    err_code = str(response.get("errorcode", "")).upper()
+                    err_msg_lower = str(response.get("message", "")).lower()
+                    if err_code in {"AG8001", "AG8002", "AB8050", "AB8051"} or "token" in err_msg_lower or "session" in err_msg_lower:
+                        logger.warning(f"Angel One session expired during order ({err_code}). Re-authenticating and retrying...")
+                        self._connected = False
+                        ok, _ = self.connect()
+                        if ok and self.smart_api:
+                            response = _submit_to_broker(order_params)
+
+                broker_order_id = None
+                if isinstance(response, str) and response.strip():
+                    broker_order_id = response.strip()
+                elif isinstance(response, dict) and response.get("status"):
+                    data_obj = response.get("data") or {}
+                    if isinstance(data_obj, dict):
+                        broker_order_id = data_obj.get("orderid") or data_obj.get("uniqueorderid")
+                    elif isinstance(data_obj, str) and data_obj.strip():
+                        broker_order_id = data_obj.strip()
+
+                if broker_order_id:
                     res = LiveOrderResponse(
-                        order_id=broker_order_id,
+                        order_id=str(broker_order_id),
                         broker="ANGEL_ONE",
                         status="SUBMITTED",
-                        symbol=req.symbol,
+                        symbol=resolved_symbol,
                         quantity=req.quantity,
                         filled_quantity=0,
                         average_price=req.price,
-                        message="Order placed successfully with exchange."
+                        message="Order placed successfully with Angel One exchange."
                     )
-                    self.submitted_order_ids[broker_order_id] = {
-                        "symbol": req.symbol,
+                    self.submitted_order_ids[str(broker_order_id)] = {
+                        "symbol": resolved_symbol,
                         "transaction_type": req.transaction_type,
                         "timestamp": datetime.utcnow()
                     }
                     try:
                         record_live_order(res.model_dump(mode="json"))
-                        record_audit_log("LIVE_ORDER_PLACED", {"order_id": broker_order_id, "symbol": req.symbol, "qty": req.quantity})
+                        record_audit_log("LIVE_ORDER_PLACED", {"order_id": str(broker_order_id), "symbol": resolved_symbol, "qty": req.quantity})
                     except Exception as e:
                         logger.debug(f"Firestore live order log skipped: {e}")
                     return res
                 else:
-                    raise ValueError(f"Angel One rejected order: {response.get('message', 'Unknown broker error')}")
+                    if isinstance(response, dict):
+                        err_detail = response.get("message") or response.get("errorcode") or str(response)
+                    else:
+                        err_detail = "Empty or rejected response from Angel One SmartAPI (check market hours / margin / credentials)."
+                    raise ValueError(f"Angel One rejected order: {err_detail}")
+            except ValueError:
+                raise
             except Exception as e:
                 logger.error(f"Live broker order placement failed: {e}")
                 raise ValueError(f"Angel One API error: {str(e)}")

@@ -45,7 +45,7 @@ export const DailyOrdersLedgerCard: React.FC<DailyOrdersLedgerProps> = ({
   };
 
   return (
-    <div className="bg-[#151922] border border-[#232936] rounded-xl p-4 sm:p-5 space-y-4 shadow-sm">
+    <div className="bg-[#151922] border border-[#232936] rounded-xl p-3 sm:p-5 space-y-4 shadow-sm w-full max-w-full overflow-x-hidden">
       {/* Header Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#232936] pb-3.5">
         <div className="flex items-center gap-2.5">

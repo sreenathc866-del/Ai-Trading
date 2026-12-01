@@ -149,14 +149,30 @@ export const MarketOpenAutoTradeCard: React.FC<MarketOpenAutoTradeProps> = ({
     }
   };
 
+  // Keep latest scan function in a ref so the 60s interval never captures stale state
+  const executeAutoScanRef = React.useRef(executeAutoScan);
+  executeAutoScanRef.current = executeAutoScan;
+
+  // If auto-trade was already active when the page opened, trigger an initial scan after 3s
+  const hasTriggeredResumeScan = React.useRef(false);
+  React.useEffect(() => {
+    if (!isRunning || !isLossConfigured || isLossLimitBreached || isProfitTargetReached) return;
+    if (hasTriggeredResumeScan.current) return;
+    hasTriggeredResumeScan.current = true;
+    const startupTimer = setTimeout(() => {
+      executeAutoScanRef.current();
+    }, 3000);
+    return () => clearTimeout(startupTimer);
+  }, [isRunning, isLossConfigured, isLossLimitBreached, isProfitTargetReached]);
+
   // Continuous background auto-scan loop every 60 seconds
   React.useEffect(() => {
-    if (!isRunning || !isLossConfigured || isLossLimitBreached) return;
+    if (!isRunning || !isLossConfigured || isLossLimitBreached || isProfitTargetReached) return;
 
     const timer = setInterval(() => {
       setSecondsUntilNextScan((prev) => {
         if (prev <= 1) {
-          executeAutoScan();
+          setTimeout(() => executeAutoScanRef.current(), 0);
           return 60;
         }
         return prev - 1;
@@ -164,7 +180,7 @@ export const MarketOpenAutoTradeCard: React.FC<MarketOpenAutoTradeProps> = ({
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [isRunning, isLossConfigured, isLossLimitBreached, effectiveLossAmountInRupees]);
+  }, [isRunning, isLossConfigured, isLossLimitBreached, isProfitTargetReached]);
 
   const handleToggleAutoTrade = async () => {
     if (isRunning) {
@@ -196,7 +212,7 @@ export const MarketOpenAutoTradeCard: React.FC<MarketOpenAutoTradeProps> = ({
   };
 
   return (
-    <div className={`rounded-xl p-4 sm:p-5 border transition ${
+    <div className={`rounded-xl p-3 sm:p-5 border transition w-full max-w-full overflow-x-hidden ${
       isRunning 
         ? 'bg-gradient-to-r from-[#0E1A1A] to-[#121B28] border-emerald-500/40 shadow-lg shadow-emerald-950/20' 
         : 'bg-[#151922] border-[#232936]'
@@ -210,7 +226,7 @@ export const MarketOpenAutoTradeCard: React.FC<MarketOpenAutoTradeProps> = ({
             }`}>
               <Zap className="w-5 h-5" />
             </div>
-            <h2 className="text-sm sm:text-base font-bold text-white tracking-tight flex items-center gap-2">
+            <h2 className="text-sm sm:text-base font-bold text-white tracking-tight flex items-center gap-2 flex-wrap">
               DAILY MARKET OPEN AUTO-TRADE ENGINE
               <span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${
                 isRunning 
@@ -298,9 +314,9 @@ export const MarketOpenAutoTradeCard: React.FC<MarketOpenAutoTradeProps> = ({
       <div className="mt-4 pt-1 grid grid-cols-1 lg:grid-cols-3 gap-3.5">
         {/* Box 1: Acceptable Loss Input (User sets loss amount before starting trade) */}
         <div className="p-3.5 rounded-xl bg-[#0E121A] border border-[#232936] space-y-2 lg:col-span-2">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between flex-wrap gap-2">
             <span className="text-xs font-bold text-white flex items-center gap-1.5">
-              <ShieldAlert className="w-4 h-4 text-amber-400" />
+              <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" />
               MAX ACCEPTABLE LOSS FOR TODAY (SET TO START TRADE)
             </span>
             {/* Unit Switcher */}
@@ -408,9 +424,9 @@ export const MarketOpenAutoTradeCard: React.FC<MarketOpenAutoTradeProps> = ({
 
           {/* Daily Profit Target Configuration Row */}
           <div className="pt-2 border-t border-[#1C2230] space-y-2">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between flex-wrap gap-2">
               <span className="text-xs font-bold text-white flex items-center gap-1.5">
-                <TrendingUp className="w-4 h-4 text-emerald-400" />
+                <TrendingUp className="w-4 h-4 text-emerald-400 shrink-0" />
                 DAILY PROFIT GOAL (AUTO-LOCK GAINS)
               </span>
               <span className="text-[10px] font-mono text-emerald-400 font-bold bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
@@ -619,8 +635,16 @@ export const MarketOpenAutoTradeCard: React.FC<MarketOpenAutoTradeProps> = ({
                     {/* Status & Reason Badge */}
                     <div className="pt-1 border-t border-[#1C2230]">
                       {status === 'EXECUTED' ? (
-                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold flex items-center justify-center gap-1">
-                          🟢 ENTERED {ev.quantity ? `(${ev.quantity})` : ''}
+                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold flex items-center justify-center gap-1" title={reason}>
+                          🟢 {ev.is_live ? 'LIVE' : 'ENTERED'} {ev.quantity ? `(${ev.quantity})` : ''}
+                        </span>
+                      ) : status === 'ALREADY_OPEN' ? (
+                        <span className="text-[9px] px-1 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/30 font-medium flex items-center justify-center truncate" title={reason}>
+                          📌 ALREADY OPEN
+                        </span>
+                      ) : status === 'BROKER_REJECTED' ? (
+                        <span className="text-[9px] px-1 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30 font-bold flex items-center justify-center truncate" title={reason}>
+                          ⚠️ BROKER REJECTED
                         </span>
                       ) : status === 'SLOTS_FULL' ? (
                         <span className="text-[9px] px-1 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20 font-medium flex items-center justify-center truncate" title={reason}>
@@ -634,9 +658,9 @@ export const MarketOpenAutoTradeCard: React.FC<MarketOpenAutoTradeProps> = ({
                         <span className="text-[9px] px-1 py-0.5 rounded bg-rose-500/10 text-rose-400 border border-rose-500/20 font-medium flex items-center justify-center truncate" title={reason}>
                           ⚠️ RISK &gt; BUFFER
                         </span>
-                      ) : status === 'REJECTED' ? (
+                      ) : status === 'REJECTED' || status === 'ERROR' ? (
                         <span className="text-[9px] px-1 py-0.5 rounded bg-rose-500/10 text-rose-400 border border-rose-500/20 font-medium flex items-center justify-center truncate" title={reason}>
-                          ⛔ REJECTED
+                          ⛔ {status}
                         </span>
                       ) : status === 'WATCHLIST' ? (
                         <span className="text-[9px] px-1 py-0.5 rounded bg-gray-800 text-gray-400 font-medium flex items-center justify-center truncate" title={reason}>

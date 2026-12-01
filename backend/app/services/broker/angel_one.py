@@ -84,25 +84,37 @@ class AngelOneBroker(BaseBroker):
         Fetches historical candles from Angel One or generates realistic historical sequence
         for backtesting/development when API credentials are unset.
         """
-        if self._connected and self.smart_api:
+        active_api = self.smart_api if (self._connected and self.smart_api) else None
+        if not active_api:
+            try:
+                from app.services.broker.angel_live import angel_live_broker
+                if angel_live_broker.is_connected() and angel_live_broker.smart_api:
+                    active_api = angel_live_broker.smart_api
+                    self.smart_api = active_api
+                    self._connected = True
+            except Exception:
+                pass
+
+        if active_api:
             try:
                 historic_params = {
                     "exchange": exchange,
                     "symboltoken": token,
                     "interval": interval,
-                    "fromdate": from_date or (datetime.now() - timedelta(days=30)).strftime("%Y-%m-%d 09:15"),
+                    "fromdate": from_date or (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d 09:15"),
                     "todate": to_date or datetime.now().strftime("%Y-%m-%d 15:30")
                 }
-                response = self.smart_api.getCandleData(historic_params)
+                response = active_api.getCandleData(historic_params)
                 if response and response.get("status") and response.get("data"):
                     df = pd.DataFrame(
                         response["data"], 
                         columns=["timestamp", "open", "high", "low", "close", "volume"]
                     )
                     df["timestamp"] = pd.to_datetime(df["timestamp"])
-                    return df
+                    if len(df) >= 20:
+                        return df
                 else:
-                    logger.warning(f"Angel One candle query returned empty: {response.get('message')}")
+                    logger.warning(f"Angel One candle query returned empty: {response.get('message') if isinstance(response, dict) else response}")
             except Exception as e:
                 logger.error(f"Error fetching historical data from Angel One: {e}")
 

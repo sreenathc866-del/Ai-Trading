@@ -10,7 +10,6 @@ import {
   BarChart2,
   History,
   Settings,
-  Bell,
   CheckCircle2,
   RefreshCw,
   Sparkles,
@@ -644,19 +643,19 @@ export const App: React.FC = () => {
   }
 
   return (
-    <div className="min-h-screen bg-[#0B0E14] text-gray-100 flex flex-col font-sans">
+    <div className="min-h-screen bg-[#0B0E14] text-gray-100 flex flex-col font-sans w-full max-w-full overflow-x-hidden">
       {/* Top Navigation */}
-      <header className="h-16 border-b border-[#232936] bg-[#12161F] px-6 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="bg-blue-600 p-2 rounded-lg text-white shadow-lg shadow-blue-500/20">
-            <Cpu className="w-5 h-5" />
+      <header className="h-16 border-b border-[#232936] bg-[#12161F] px-3 sm:px-6 flex items-center justify-between w-full max-w-full shrink-0">
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <div className="bg-blue-600 p-1.5 sm:p-2 rounded-lg text-white shadow-lg shadow-blue-500/20">
+            <Cpu className="w-4 h-4 sm:w-5 sm:h-5" />
           </div>
           <div>
-            <h1 className="text-base font-bold tracking-tight">AI TRADING TERMINAL</h1>
-            <p className="text-xs text-gray-400">Indian Markets (NSE / BSE)</p>
+            <h1 className="text-sm sm:text-base font-bold tracking-tight">AI TRADING</h1>
+            <p className="text-[10px] sm:text-xs text-gray-400 hidden xs:block">NSE / BSE</p>
           </div>
-          <span className="ml-3 px-2.5 py-0.5 text-xs font-semibold rounded bg-purple-500/10 text-purple-400 border border-purple-500/20">
-            {executionMode} MODE
+          <span className="hidden sm:inline-block ml-2 px-2 py-0.5 text-[10px] font-semibold rounded bg-purple-500/10 text-purple-400 border border-purple-500/20">
+            {executionMode}
           </span>
         </div>
 
@@ -685,36 +684,32 @@ export const App: React.FC = () => {
         </div>
 
         {/* User & Emergency Actions */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
           <div className="hidden md:flex items-center gap-2 bg-[#1A202C] border border-gray-700/60 rounded-lg px-2.5 py-1">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            <span className="text-xs font-medium text-gray-300">SYSTEM READY</span>
+            <span className="text-xs font-medium text-gray-300">READY</span>
           </div>
-
-          <div className="h-4 w-px bg-gray-800" />
 
           <button
             onClick={handleToggleEmergencyStop}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition ${circuitBreaker.emergency_stop_active
+            className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 rounded-md text-xs font-bold transition shrink-0 ${circuitBreaker.emergency_stop_active
               ? 'bg-rose-600 text-white shadow-lg shadow-rose-600/40 animate-pulse'
               : 'bg-rose-950/60 text-rose-400 border border-rose-800/50 hover:bg-rose-900/60'
               }`}
+            title="Emergency Kill Switch"
           >
             <Power className="w-3.5 h-3.5" />
-            {circuitBreaker.emergency_stop_active ? 'HALT ENGAGED (CLICK TO RESET)' : 'EMERGENCY KILL SWITCH'}
+            <span className="hidden sm:inline">{circuitBreaker.emergency_stop_active ? 'HALT ENGAGED' : 'EMERGENCY KILL SWITCH'}</span>
+            <span className="sm:hidden text-[10px]">{circuitBreaker.emergency_stop_active ? 'HALTED' : 'KILL'}</span>
           </button>
-          <div className="h-4 w-px bg-gray-800" />
+          
           <button
             onClick={handleLockTerminal}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold text-slate-300 hover:text-white bg-white/5 hover:bg-white/10 border border-white/10 transition"
+            className="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-md text-xs font-semibold text-slate-300 hover:text-white bg-white/5 hover:bg-white/10 border border-white/10 transition shrink-0"
             title="Lock Terminal"
           >
             <Lock className="w-3.5 h-3.5 text-cyan-400" />
-            <span>Lock</span>
-          </button>
-          <div className="h-4 w-px bg-gray-800" />
-          <button className="p-2 text-gray-400 hover:text-white rounded-lg hover:bg-gray-800">
-            <Bell className="w-4 h-4" />
+            <span className="hidden sm:inline">Lock</span>
           </button>
         </div>
       </header>
@@ -787,7 +782,7 @@ export const App: React.FC = () => {
       </nav>
 
       {/* Main Body */}
-      <div className="flex flex-1 overflow-hidden">
+      <div className="flex flex-1 overflow-hidden w-full max-w-full min-w-0">
         {/* Sidebar (Desktop & Tablets) */}
         <aside className="hidden md:flex w-60 border-r border-[#232936] bg-[#12161F] p-4 flex-col justify-between flex-shrink-0">
           <div className="space-y-1">
@@ -878,7 +873,7 @@ export const App: React.FC = () => {
         </aside>
 
         {/* Content Area */}
-        <main className="flex-1 overflow-y-auto p-3 sm:p-6 space-y-4 sm:space-y-6">
+        <main className="flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-6 space-y-4 sm:space-y-6 w-full max-w-full min-w-0">
           {/* TAB 1: DASHBOARD (FIRST PAGE) */}
           {activeTab === "dashboard" && (
             <div className="space-y-4 sm:space-y-6">

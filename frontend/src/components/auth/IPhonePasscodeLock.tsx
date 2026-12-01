@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { TrendingUp, AlertCircle, RefreshCw } from 'lucide-react';
 
 interface IPhonePasscodeLockProps {
@@ -40,8 +40,6 @@ export const IPhonePasscodeLock: React.FC<IPhonePasscodeLockProps> = ({ onUnlock
   const [isVerifying, setIsVerifying] = useState<boolean>(false);
   const [isShaking, setIsShaking] = useState<boolean>(false);
   const [isSuccess, setIsSuccess] = useState<boolean>(false);
-
-  const hiddenInputRef = useRef<HTMLInputElement>(null);
 
   // Submit PIN to backend verification endpoint (with 3-second timeout and offline fallback for 132003)
   const submitPin = useCallback(async (pinToVerify: string) => {
@@ -94,7 +92,6 @@ export const IPhonePasscodeLock: React.FC<IPhonePasscodeLockProps> = ({ onUnlock
     setTimeout(() => {
       setPin('');
       setIsShaking(false);
-      hiddenInputRef.current?.focus();
     }, 600);
   };
 
@@ -104,7 +101,6 @@ export const IPhonePasscodeLock: React.FC<IPhonePasscodeLockProps> = ({ onUnlock
     if (key.digit === 'CLEAR') {
       setPin('');
       setErrorMsg('');
-      if (hiddenInputRef.current) hiddenInputRef.current.value = '';
       return;
     }
 
@@ -112,7 +108,6 @@ export const IPhonePasscodeLock: React.FC<IPhonePasscodeLockProps> = ({ onUnlock
       const next = pin.slice(0, -1);
       setPin(next);
       setErrorMsg('');
-      if (hiddenInputRef.current) hiddenInputRef.current.value = next;
       return;
     }
 
@@ -120,75 +115,55 @@ export const IPhonePasscodeLock: React.FC<IPhonePasscodeLockProps> = ({ onUnlock
       const nextPin = pin + key.digit;
       setPin(nextPin);
       setErrorMsg('');
-      if (hiddenInputRef.current) hiddenInputRef.current.value = nextPin;
       if (nextPin.length === 6) {
         submitPin(nextPin);
       }
     }
   };
 
-  // Single Source of Truth for Keyboard Input:
-  // When hidden input is focused, typing fires onChange on the input.
-  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (isVerifying || isSuccess) return;
-    const val = e.target.value.replace(/\D/g, '').slice(0, 6);
-    setPin(val);
-    setErrorMsg('');
-    if (val.length === 6) {
-      submitPin(val);
-    }
-  };
-
-  // Keyboard shortcut listener for desktop (delegating directly to input or handling escape)
+  // Keyboard listener for physical desktop typing without triggering virtual keyboard on mobile
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (isVerifying || isSuccess) return;
 
-      // If user presses Escape, clear PIN
       if (e.key === 'Escape') {
         setPin('');
         setErrorMsg('');
-        if (hiddenInputRef.current) hiddenInputRef.current.value = '';
         return;
       }
 
-      // If hidden input is NOT the active element (e.g. user clicked background),
-      // keep it focused so subsequent typing enters normally without duplicating
-      if (document.activeElement !== hiddenInputRef.current) {
-        hiddenInputRef.current?.focus();
+      if (e.key === 'Backspace') {
+        setPin(prev => prev.slice(0, -1));
+        setErrorMsg('');
+        return;
+      }
+
+      if (/^[0-9]$/.test(e.key)) {
+        setPin(prev => {
+          if (prev.length >= 6) return prev;
+          const next = prev + e.key;
+          if (next.length === 6) {
+            submitPin(next);
+          }
+          return next;
+        });
+        setErrorMsg('');
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isVerifying, isSuccess]);
+  }, [isVerifying, isSuccess, submitPin]);
 
   return (
     <div
-      onClick={() => hiddenInputRef.current?.focus()}
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center p-4 select-none bg-black text-white font-[-apple-system,BlinkMacSystemFont,'SF_Pro_Display','SF_Pro_Text','Segoe_UI',Roboto,sans-serif] overflow-y-auto"
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center p-4 select-none bg-black text-white font-[-apple-system,BlinkMacSystemFont,'SF_Pro_Display','SF_Pro_Text','Segoe_UI',Roboto,sans-serif] overflow-y-auto overflow-x-hidden w-full max-w-full"
       style={{
         touchAction: 'manipulation',
         WebkitUserSelect: 'none',
         userSelect: 'none'
       }}
     >
-      {/* Hidden input for mobile long-press paste and fast native soft keyboard */}
-      <input
-        ref={hiddenInputRef}
-        type="text"
-        inputMode="numeric"
-        pattern="[0-9]*"
-        maxLength={6}
-        value={pin}
-        onChange={handleInputChange}
-        className="absolute opacity-0 pointer-events-none h-0 w-0 -top-10 text-[16px]"
-        autoFocus
-        tabIndex={-1}
-        aria-hidden="true"
-        style={{ fontSize: '16px' }}
-      />
-
       {/* Main Inner Container centered vertically */}
       <div className="w-full max-w-[320px] flex flex-col items-center my-auto py-4">
         {/* Ai Trading Avatar + Title */}

@@ -1,8 +1,10 @@
+import logging
 from fastapi import APIRouter, HTTPException
 from typing import Dict, Any, List, Optional
 from app.schemas.modes import TradingModeUpdateRequest, TradingModeStatus, TradeApprovalRequest, AutoTradeTriggerRequest
 from app.services.modes.mode_controller import mode_controller
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 @router.get("/status", response_model=TradingModeStatus)
@@ -127,8 +129,39 @@ async def trigger_market_open_auto_trade(req: Optional[AutoTradeTriggerRequest] 
         except Exception as err:
             return (sym, m, err)
 
-    with ThreadPoolExecutor(max_workers=6) as executor:
+    with ThreadPoolExecutor(max_workers=3) as executor:
         scan_results = list(executor.map(_eval_stock, symbols))
+
+    # Prioritize highest AI setup quality scores first (e.g. 90/100 before 70/100)
+    def _sort_key(item):
+        if not item:
+            return (-1, -1)
+        _, _, e = item
+        if isinstance(e, Exception) or not hasattr(e, "setup_quality_score"):
+            return (-1, -1)
+        is_actionable = 1 if getattr(e, "signal", "") in ["BUY", "SELL"] else 0
+        return (is_actionable, getattr(e, "setup_quality_score", 0))
+
+    scan_results.sort(key=_sort_key, reverse=True)
+
+    # Fetch real Angel One Demat balance once up front
+    from app.services.broker.angel_live import angel_live_broker
+    from app.schemas.broker import LiveOrderRequest
+
+    broker_connected = angel_live_broker.is_connected()
+    real_funds = angel_live_broker.get_funds() if broker_connected else None
+    real_balance = float(
+        (real_funds.get("available_cash") or real_funds.get("net_balance") or real_funds.get("net") or 0.0)
+        if real_funds else 0.0
+    )
+    remaining_account_capital = real_balance if real_balance > 0 else 1000.0
+    broker_rejection_notes: List[str] = []
+
+    # Track total stop-loss risk already committed in open positions so combined risk never breaches daily loss cap
+    committed_open_risk = sum(
+        abs(p.entry_price - p.stop_loss) * p.quantity
+        for p in paper_trading_engine.get_open_positions()
+    )
 
     for item in scan_results:
         if not item:
@@ -177,8 +210,17 @@ async def trigger_market_open_auto_trade(req: Optional[AutoTradeTriggerRequest] 
             evaluations.append(eval_entry)
             continue
 
-        # 3. Maximum Open Positions constraint (Slots 3/3)
-        current_open_positions = len(paper_trading_engine.get_open_positions())
+        # 3. Duplicate position guard & Maximum Open Positions constraint (Slots 3/3)
+        open_positions_list = paper_trading_engine.get_open_positions()
+        open_symbols = {p.symbol.upper() for p in open_positions_list}
+        if symbol.upper() in open_symbols:
+            eval_entry["status"] = "ALREADY_OPEN"
+            eval_entry["reason"] = f"Position already open for {symbol}."
+            skipped.append(f"{symbol}: Position already open.")
+            evaluations.append(eval_entry)
+            continue
+
+        current_open_positions = len(open_positions_list)
         if current_open_positions >= risk_engine.max_open_positions:
             eval_entry["status"] = "SLOTS_FULL"
             eval_entry["reason"] = f"All {risk_engine.max_open_positions} position slots are active. Close an open trade to enter new setups."
@@ -187,8 +229,14 @@ async def trigger_market_open_auto_trade(req: Optional[AutoTradeTriggerRequest] 
             continue
             
         try:
-            # Remaining loss budget for today
-            remaining_loss_budget = max(0.0, max_loss_amount - current_day_loss)
+            # Remaining loss budget for today (accounting for existing open stop-loss risk)
+            remaining_loss_budget = max(0.0, max_loss_amount - current_day_loss - committed_open_risk)
+            if remaining_loss_budget <= 0:
+                eval_entry["status"] = "RISK_LIMIT_EXCEEDED"
+                eval_entry["reason"] = f"Open positions already commit full ₹{max_loss_amount:,.0f} daily loss budget."
+                skipped.append(f"{symbol}: Daily risk budget fully committed.")
+                evaluations.append(eval_entry)
+                continue
             available_slots = max(1, risk_engine.max_open_positions - current_open_positions)
             per_trade_risk_budget = min(remaining_loss_budget / available_slots, remaining_loss_budget)
 
@@ -218,14 +266,10 @@ async def trigger_market_open_auto_trade(req: Optional[AutoTradeTriggerRequest] 
                 sizing.is_valid = True
                 sizing.max_acceptable_risk = round(risk_per_unit, 2)
 
-            # Affordability check based on account balance (e.g. ₹1,000) with Intraday 5x leverage
-            from app.services.broker.angel_live import angel_live_broker
-            real_funds = angel_live_broker.get_funds() if angel_live_broker.is_connected() else None
-            real_balance = real_funds.get("net", 0.0) if real_funds else 0.0
-            account_capital = real_balance if real_balance > 0 else 1000.0
-
+            # Affordability check based on actual available Demat cash margin with Intraday 5x leverage
+            account_capital = remaining_account_capital
             slot_margin = account_capital / available_slots
-            max_exposure = slot_margin * 5.0 # 5x Intraday MIS leverage
+            max_exposure = slot_margin * 5.0  # 5x Intraday MIS leverage
             max_affordable_qty = int(max_exposure / eval_res.entry_price)
 
             if max_affordable_qty <= 0:
@@ -233,7 +277,7 @@ async def trigger_market_open_auto_trade(req: Optional[AutoTradeTriggerRequest] 
                     max_affordable_qty = 1
                 else:
                     eval_entry["status"] = "BUYING_POWER_EXCEEDED"
-                    eval_entry["reason"] = f"Stock price ₹{eval_res.entry_price:,.0f} exceeds total 5x buying power (₹{account_capital * 5.0:,.0f})."
+                    eval_entry["reason"] = f"Stock price ₹{eval_res.entry_price:,.0f} exceeds available 5x buying power (₹{account_capital * 5.0:,.0f})."
                     skipped.append(f"{symbol}: Price ₹{eval_res.entry_price:.0f} exceeds buying power.")
                     evaluations.append(eval_entry)
                     continue
@@ -257,10 +301,9 @@ async def trigger_market_open_auto_trade(req: Optional[AutoTradeTriggerRequest] 
             if sizing.is_valid and sizing.quantity > 0:
                 live_order_id = None
                 live_error_reason = None
-                try:
-                    from app.services.broker.angel_live import angel_live_broker
-                    from app.schemas.broker import LiveOrderRequest
-                    if angel_live_broker.is_connected():
+
+                if broker_connected:
+                    try:
                         trading_sym = f"{symbol}-EQ" if not symbol.endswith("-EQ") else symbol
                         live_res = angel_live_broker.place_order(LiveOrderRequest(
                             symbol=trading_sym,
@@ -273,12 +316,21 @@ async def trigger_market_open_auto_trade(req: Optional[AutoTradeTriggerRequest] 
                             quantity=sizing.quantity,
                             stop_loss=eval_res.stop_loss,
                             target=eval_res.target,
-                            strategy_tag="AI_AUTO_TRADE"
+                            strategy_tag="AIAUTO"
                         ))
                         live_order_id = live_res.order_id
-                except Exception as live_err:
-                    live_error_reason = str(live_err)
-                    logger.error(f"Failed to place live Angel One order for {symbol}: {live_err}")
+                        # Deduct estimated 20% intraday margin from remaining balance for next slots
+                        est_margin = (eval_res.entry_price * sizing.quantity) / 5.0
+                        remaining_account_capital = max(0.0, remaining_account_capital - est_margin)
+                    except Exception as live_err:
+                        live_error_reason = str(live_err)
+                        logger.error(f"Failed to place live Angel One order for {symbol}: {live_err}")
+                        broker_rejection_notes.append(f"{symbol}: {live_error_reason}")
+                        eval_entry["status"] = "BROKER_REJECTED"
+                        eval_entry["reason"] = live_error_reason
+                        skipped.append(f"{symbol}: {live_error_reason}")
+                        evaluations.append(eval_entry)
+                        continue
 
                 order = paper_trading_engine.execute_order(PaperOrderRequest(
                     symbol=symbol,
@@ -289,9 +341,13 @@ async def trigger_market_open_auto_trade(req: Optional[AutoTradeTriggerRequest] 
                     quantity=sizing.quantity,
                     strategy_name="AI_AUTO_TRADE"
                 ))
+                committed_open_risk += sizing.max_acceptable_risk
                 
                 eval_entry["status"] = "EXECUTED"
-                eval_entry["reason"] = f"Executed {sizing.quantity} shares ({'Live Angel One' if live_order_id else 'Simulated'})."
+                eval_entry["reason"] = (
+                    f"LIVE Angel One Order #{live_order_id} ({sizing.quantity} qty)."
+                    if live_order_id else f"Simulated Paper Order ({sizing.quantity} qty — Demat not linked)."
+                )
                 eval_entry["quantity"] = sizing.quantity
                 eval_entry["is_live"] = bool(live_order_id)
                 evaluations.append(eval_entry)
@@ -306,7 +362,7 @@ async def trigger_market_open_auto_trade(req: Optional[AutoTradeTriggerRequest] 
                     "target": order.target,
                     "score": eval_res.setup_quality_score,
                     "is_live": bool(live_order_id),
-                    "live_note": f"Live order {live_order_id}" if live_order_id else (f"Simulated ({live_error_reason})" if live_error_reason else "Simulated")
+                    "live_note": f"Live Angel One #{live_order_id}" if live_order_id else "Simulated (Link Demat for live)"
                 })
             else:
                 eval_entry["status"] = "REJECTED"
@@ -314,16 +370,22 @@ async def trigger_market_open_auto_trade(req: Optional[AutoTradeTriggerRequest] 
                 skipped.append(f"{symbol}: Sizing rejected - {eval_entry['reason']}")
                 evaluations.append(eval_entry)
         except Exception as e:
+            logger.error(f"Auto-trade evaluation error for {symbol}: {e}")
             eval_entry["status"] = "ERROR"
             eval_entry["reason"] = str(e)
             skipped.append(f"{symbol}: {str(e)}")
             evaluations.append(eval_entry)
             
+    summary_msg = f"Market Open Auto-Scan executed. {len(executed)} {'live ' if broker_connected else ''}trades opened, {len(evaluations)} setups evaluated."
+    if len(executed) == 0 and broker_rejection_notes:
+        summary_msg = f"0 live trades opened — Broker notice: {broker_rejection_notes[0]}"
+
     return {
         "status": "COMPLETED",
-        "message": f"Market Open Auto-Scan executed. {len(executed)} trades opened, {len(skipped)} setups evaluated.",
+        "message": summary_msg,
         "executed_count": len(executed),
         "executed": executed,
         "skipped_sample": skipped[:4],
-        "evaluations": evaluations
+        "evaluations": evaluations,
+        "broker_connected": broker_connected
     }

@@ -94,25 +94,25 @@ export const DailyRiskProfitEngineCard: React.FC<DailyRiskProfitEngineProps> = (
   const remainingLossBudget = Math.max(0, maxDailyLossAmount - currentLossSoFar);
 
   return (
-    <div className="bg-[#151922] border border-[#232936] rounded-xl p-5 space-y-6">
+    <div className="bg-[#151922] border border-[#232936] rounded-xl p-3 sm:p-5 space-y-4 sm:space-y-6 w-full max-w-full overflow-x-hidden">
       {/* Header and Interactive Risk Controls */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-[#232936] pb-4">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 sm:gap-4 border-b border-[#232936] pb-3 sm:pb-4">
         <div>
           <div className="flex items-center gap-2">
-            <div className="p-2 rounded-lg bg-blue-600/10 text-blue-400 border border-blue-500/20">
-              <Scale className="w-5 h-5" />
+            <div className="p-1.5 sm:p-2 rounded-lg bg-blue-600/10 text-blue-400 border border-blue-500/20 shrink-0">
+              <Scale className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-white tracking-tight flex items-center gap-2">
+              <h2 className="text-sm sm:text-base font-bold text-white tracking-tight flex items-center gap-1.5 sm:gap-2 flex-wrap">
                 DAILY RISK & PROFIT SCENARIO ENGINE
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                <span className="text-[9px] sm:text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
                   REAL-TIME SIMULATION
                 </span>
-                <span className="text-[10px] font-mono text-gray-400 bg-gray-800/60 px-2 py-0.5 rounded">
+                <span className="text-[9px] sm:text-[10px] font-mono text-gray-400 bg-gray-800/60 px-1.5 py-0.5 rounded">
                   Available Buffer: ₹{availableBalance.toLocaleString('en-IN')}
                 </span>
               </h2>
-              <p className="text-xs text-gray-400">
+              <p className="text-[11px] sm:text-xs text-gray-400">
                 Transparent mathematical breakdown of how loss and profit can materialize in today's session
               </p>
             </div>
@@ -120,15 +120,15 @@ export const DailyRiskProfitEngineCard: React.FC<DailyRiskProfitEngineProps> = (
         </div>
 
         {/* Interactive Parameter Adjusters */}
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           {/* Daily Max Loss Selector */}
-          <div className="bg-[#0E121A] border border-[#232936] px-3 py-1.5 rounded-lg flex items-center gap-2 text-xs">
+          <div className="bg-[#0E121A] border border-[#232936] px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-lg flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs">
             <span className="text-gray-400 font-medium">Daily Max Loss:</span>
             {[1.0, 1.5, 2.0, 2.5].map((pct) => (
               <button
                 key={pct}
                 onClick={() => onUpdateDailyLossLimitPct(pct)}
-                className={`px-2 py-0.5 rounded text-[11px] font-bold transition ${
+                className={`px-1.5 sm:px-2 py-0.5 rounded text-[10px] sm:text-[11px] font-bold transition ${
                   dailyLossLimitPct === pct
                     ? 'bg-rose-500 text-white shadow-sm'
                     : 'text-gray-400 hover:text-white bg-[#151922]'
@@ -140,13 +140,13 @@ export const DailyRiskProfitEngineCard: React.FC<DailyRiskProfitEngineProps> = (
           </div>
 
           {/* Risk Per Trade Selector */}
-          <div className="bg-[#0E121A] border border-[#232936] px-3 py-1.5 rounded-lg flex items-center gap-2 text-xs">
+          <div className="bg-[#0E121A] border border-[#232936] px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-lg flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs">
             <span className="text-gray-400 font-medium">Risk/Trade:</span>
             {[0.25, 0.5, 1.0].map((pct) => (
               <button
                 key={pct}
                 onClick={() => onUpdateRiskPerTradePct(pct)}
-                className={`px-2 py-0.5 rounded text-[11px] font-bold transition ${
+                className={`px-1.5 sm:px-2 py-0.5 rounded text-[10px] sm:text-[11px] font-bold transition ${
                   riskPerTradePct === pct
                     ? 'bg-blue-600 text-white shadow-sm'
                     : 'text-gray-400 hover:text-white bg-[#151922]'
@@ -158,13 +158,13 @@ export const DailyRiskProfitEngineCard: React.FC<DailyRiskProfitEngineProps> = (
           </div>
 
           {/* Daily Target Profit Selector */}
-          <div className="bg-[#0E121A] border border-[#232936] px-3 py-1.5 rounded-lg flex items-center gap-2 text-xs">
+          <div className="bg-[#0E121A] border border-[#232936] px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-lg flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs">
             <span className="text-gray-400 font-medium">Daily Target:</span>
             {[2.0, 3.0, 4.0].map((pct) => (
               <button
                 key={pct}
                 onClick={() => onUpdateProfitTargetPct(pct)}
-                className={`px-2 py-0.5 rounded text-[11px] font-bold transition ${
+                className={`px-1.5 sm:px-2 py-0.5 rounded text-[10px] sm:text-[11px] font-bold transition ${
                   profitTargetPct === pct
                     ? 'bg-emerald-600 text-white shadow-sm'
                     : 'text-gray-400 hover:text-white bg-[#151922]'
@@ -178,18 +178,18 @@ export const DailyRiskProfitEngineCard: React.FC<DailyRiskProfitEngineProps> = (
       </div>
 
       {/* Main 2-Column Grid: HOW LOSS CAN OCCUR vs HOW PROFIT CAN OCCUR */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5 w-full max-w-full">
         
         {/* LEFT COLUMN: HOW LOSS CAN OCCUR TODAY */}
-        <div className="bg-[#0E121A] border border-rose-900/30 rounded-xl p-4 space-y-4">
-          <div className="flex items-center justify-between border-b border-rose-950/50 pb-2.5">
+        <div className="bg-[#0E121A] border border-rose-900/30 rounded-xl p-3 sm:p-4 space-y-3 sm:space-y-4 w-full max-w-full overflow-x-hidden">
+          <div className="flex items-center justify-between border-b border-rose-950/50 pb-2.5 flex-wrap gap-2">
             <div className="flex items-center gap-2">
-              <TrendingDown className="w-5 h-5 text-rose-400" />
-              <h3 className="text-sm font-bold text-rose-400 tracking-wide">
-                HOW LOSS CAN OCCUR TODAY (DOWNSIDE EXPOSURE)
+              <TrendingDown className="w-4 h-4 sm:w-5 sm:h-5 text-rose-400 shrink-0" />
+              <h3 className="text-xs sm:text-sm font-bold text-rose-400 tracking-wide">
+                HOW LOSS CAN OCCUR TODAY
               </h3>
             </div>
-            <span className="text-xs font-mono font-bold text-rose-400 bg-rose-500/10 px-2 py-0.5 rounded border border-rose-500/20">
+            <span className="text-[10px] sm:text-xs font-mono font-bold text-rose-400 bg-rose-500/10 px-2 py-0.5 rounded border border-rose-500/20 shrink-0">
               Max Cap: -₹{maxDailyLossAmount.toLocaleString('en-IN')} (-{dailyLossLimitPct}%)
             </span>
           </div>
@@ -260,15 +260,15 @@ export const DailyRiskProfitEngineCard: React.FC<DailyRiskProfitEngineProps> = (
         </div>
 
         {/* RIGHT COLUMN: HOW PROFIT CAN OCCUR TODAY */}
-        <div className="bg-[#0E121A] border border-emerald-900/30 rounded-xl p-4 space-y-4">
-          <div className="flex items-center justify-between border-b border-emerald-950/50 pb-2.5">
+        <div className="bg-[#0E121A] border border-emerald-900/30 rounded-xl p-3 sm:p-4 space-y-3 sm:space-y-4 w-full max-w-full overflow-x-hidden">
+          <div className="flex items-center justify-between border-b border-emerald-950/50 pb-2.5 flex-wrap gap-2">
             <div className="flex items-center gap-2">
-              <TrendingUp className="w-5 h-5 text-emerald-400" />
-              <h3 className="text-sm font-bold text-emerald-400 tracking-wide">
-                HOW PROFIT CAN OCCUR TODAY (UPSIDE POTENTIAL)
+              <TrendingUp className="w-4 h-4 sm:w-5 sm:h-5 text-emerald-400 shrink-0" />
+              <h3 className="text-xs sm:text-sm font-bold text-emerald-400 tracking-wide">
+                HOW PROFIT CAN OCCUR TODAY
               </h3>
             </div>
-            <span className="text-xs font-mono font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
+            <span className="text-[10px] sm:text-xs font-mono font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20 shrink-0">
               Target Goal: +₹{dailyProfitTargetAmount.toLocaleString('en-IN')} (+{profitTargetPct}%)
             </span>
           </div>
