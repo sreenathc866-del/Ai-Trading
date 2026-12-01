@@ -29,26 +29,47 @@ class AIServiceManager:
     @staticmethod
     def _validate_and_sanitize(evaluation: AISignalEvaluation):
         """
-        Enforces quantitative sanity check on AI generated parameters:
-        ensures stop-loss and target directions are mathematically sound and
-        risk-reward ratio meets the minimum required 1:2.0 standard.
+        Enforces quantitative sanity check & realistic NSE intraday bounds on AI parameters:
+        - Stop-Loss clamped to realistic intraday range: 0.30% to 0.65% from entry
+        - Target clamped to achievable intraday range: 0.65% to 1.30% from entry (min 1:2.0 R:R)
         """
-        # Directional Stop-Loss & Target Sanity
+        entry = float(evaluation.entry_price or 0.0)
+        if entry <= 0:
+            return
+
+        min_sl_dist = entry * 0.0030
+        max_sl_dist = entry * 0.0065
+        max_tgt_dist = entry * 0.0130
+
+        # Directional Stop-Loss & Realistic Intraday Target Sanity
         if evaluation.signal == "BUY":
-            if evaluation.stop_loss >= evaluation.entry_price:
-                evaluation.stop_loss = round(evaluation.entry_price * 0.985, 2)
-            risk = evaluation.entry_price - evaluation.stop_loss
-            if evaluation.target <= evaluation.entry_price or round((evaluation.target - evaluation.entry_price) / (risk + 1e-9), 2) < 2.0:
-                evaluation.target = round(evaluation.entry_price + (risk * 2.1), 2)
-            evaluation.risk_reward_ratio = round((evaluation.target - evaluation.entry_price) / (risk + 1e-9), 2)
+            raw_risk = entry - evaluation.stop_loss if evaluation.stop_loss < entry else (entry * 0.0045)
+            risk = min(max(raw_risk, min_sl_dist), max_sl_dist)
+            evaluation.stop_loss = round(entry - risk, 2)
+
+            raw_reward = evaluation.target - entry if evaluation.target > entry else (risk * 2.05)
+            max_realistic_reward = min(risk * 2.3, max_tgt_dist)
+            reward = min(max(raw_reward, risk * 2.0), max_realistic_reward)
+            # Ensure target still maintains >= 2.0 R:R if capped by max_tgt_dist
+            if reward < risk * 2.0:
+                risk = round(reward / 2.0, 2)
+                evaluation.stop_loss = round(entry - risk, 2)
+            evaluation.target = round(entry + reward, 2)
+            evaluation.risk_reward_ratio = round((evaluation.target - entry) / (risk + 1e-9), 2)
 
         elif evaluation.signal == "SELL":
-            if evaluation.stop_loss <= evaluation.entry_price:
-                evaluation.stop_loss = round(evaluation.entry_price * 1.015, 2)
-            risk = evaluation.stop_loss - evaluation.entry_price
-            if evaluation.target >= evaluation.entry_price or round((evaluation.entry_price - evaluation.target) / (risk + 1e-9), 2) < 2.0:
-                evaluation.target = round(evaluation.entry_price - (risk * 2.1), 2)
-            evaluation.risk_reward_ratio = round((evaluation.entry_price - evaluation.target) / (risk + 1e-9), 2)
+            raw_risk = evaluation.stop_loss - entry if evaluation.stop_loss > entry else (entry * 0.0045)
+            risk = min(max(raw_risk, min_sl_dist), max_sl_dist)
+            evaluation.stop_loss = round(entry + risk, 2)
+
+            raw_reward = entry - evaluation.target if evaluation.target < entry else (risk * 2.05)
+            max_realistic_reward = min(risk * 2.3, max_tgt_dist)
+            reward = min(max(raw_reward, risk * 2.0), max_realistic_reward)
+            if reward < risk * 2.0:
+                risk = round(reward / 2.0, 2)
+                evaluation.stop_loss = round(entry + risk, 2)
+            evaluation.target = round(entry - reward, 2)
+            evaluation.risk_reward_ratio = round((entry - evaluation.target) / (risk + 1e-9), 2)
 
         # Minimum Setup Quality Score
         if evaluation.setup_quality_score < 70 and evaluation.signal in ["BUY", "SELL"]:

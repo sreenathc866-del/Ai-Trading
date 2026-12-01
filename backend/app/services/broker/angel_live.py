@@ -502,14 +502,14 @@ class AngelOneLiveBroker(BaseBroker):
                     else:
                         pos_unrealized = (ltp - avg_entry) * qty if direction == "BUY" else (avg_entry - ltp) * qty
 
-                    # Look up AI SL/Target or apply safe default 1% SL / 2.2% Target
+                    # Look up AI SL/Target or apply realistic intraday default 0.45% SL / 0.90% Target (1:2 R:R)
                     tgt_info = self.live_targets.get(base_sym)
                     if tgt_info and tgt_info.get("direction") == direction:
                         sl_val = float(tgt_info["stop_loss"])
                         tgt_val = float(tgt_info["target"])
                     else:
-                        sl_val = round(avg_entry * (0.99 if direction == "BUY" else 1.01), 2)
-                        tgt_val = round(avg_entry * (1.022 if direction == "BUY" else 0.978), 2)
+                        sl_val = round(avg_entry * (0.9955 if direction == "BUY" else 1.0045), 2)
+                        tgt_val = round(avg_entry * (1.0090 if direction == "BUY" else 0.9910), 2)
                         self.register_live_target(base_sym, direction, avg_entry, sl_val, tgt_val)
 
                     denom = avg_entry * qty if (avg_entry * qty) > 0 else 1.0
@@ -677,11 +677,18 @@ class AngelOneLiveBroker(BaseBroker):
         open_positions = structured["open_positions"]
         total_m2m = structured["total_m2m"]
 
-        # 1. Hard Real Session Daily Loss Limit protection
+        # 1a. Hard Real Session Daily Loss Limit protection
         if self.active_max_loss and self.active_max_loss > 0 and open_positions:
             if total_m2m <= -abs(self.active_max_loss):
                 logger.warning(f"REAL DAILY LOSS LIMIT BREACHED (M2M ₹{total_m2m:.2f} <= -₹{self.active_max_loss:.2f}). Squaring off ALL Angel One positions!")
                 self.square_off_all_positions(reason="DAILY_LOSS_LIMIT_BREACHED")
+                return self.get_live_positions_structured(force_refresh=True)
+
+        # 1b. Daily Profit Goal Lock: when real M2M hits target, book profits automatically so gains never turn into losses
+        if self.active_profit_target and self.active_profit_target > 0 and open_positions:
+            if total_m2m >= self.active_profit_target:
+                logger.warning(f"REAL DAILY PROFIT GOAL REACHED (M2M +₹{total_m2m:.2f} >= +₹{self.active_profit_target:.2f}). Booking profits on ALL Angel One positions!")
+                self.square_off_all_positions(reason="DAILY_PROFIT_TARGET_BOOKED")
                 return self.get_live_positions_structured(force_refresh=True)
 
         # 2. Per-position Trailing Stop-Loss & Target Exit
@@ -696,9 +703,9 @@ class AngelOneLiveBroker(BaseBroker):
             if ltp <= 0:
                 continue
 
-            # Dynamically trail stop-loss as trade moves into profit
+            # Tight 0.35% trailing stop-loss: locks profit fast so winners don't reverse back into losses
             if sl > 0:
-                new_sl = risk_engine.calculate_trailing_stop(direction, pos["entry_price"], ltp, sl, trailing_step_pct=0.6)
+                new_sl = risk_engine.calculate_trailing_stop(direction, pos["entry_price"], ltp, sl, trailing_step_pct=0.35)
                 if new_sl != sl:
                     pos["stop_loss"] = new_sl
                     self.register_live_target(sym, direction, pos["entry_price"], new_sl, tgt)

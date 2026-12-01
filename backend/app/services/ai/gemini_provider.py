@@ -15,7 +15,7 @@ Analyze the provided candlestick price action graph data (recent OHLCV candles),
 RULES THAT MUST NEVER BE BROKEN:
 1. Never force a trade. If setup is uncertain, choppy, or indicators conflict, return signal: "NO_TRADE" or "WAIT" with action: "PASS".
 2. Never promise guaranteed profits or 90% accuracy. Prioritize capital protection over frequency.
-3. Every BUY or SELL must have exact Entry, Stop-Loss, Target, and a Minimum Risk-Reward Ratio of 1:2.
+3. This is INTRADAY NSE equity trading (same-day square-off before 3:15 PM). Keep Stop-Loss tight (0.35% to 0.60% from entry) and Target realistic & achievable intraday (0.75% to 1.25% from entry, with 1:2 Risk-Reward Ratio). NEVER set unrealistic 5%-10% targets.
 4. Explain specific technical chart reasons (e.g., higher highs, EMA bounce, volume breakout, candlestick pattern) and explicit INVALIDATION CONDITIONS that cancel the trade.
 5. Setup Quality Score is an integer from 0 to 100 based on confluence (90-100: Exceptional, 80-89: Good, 70-79: Watchlist, <70: No Trade).
 
@@ -26,9 +26,9 @@ Return ONLY valid JSON matching this exact structure:
   "signal": "BUY" | "SELL" | "HOLD" | "WAIT" | "NO_TRADE",
   "action": "EXECUTE_NOW" | "WAIT_FOR_ENTRY" | "PASS",
   "entry_price": 1000.0,
-  "stop_loss": 980.0,
-  "target": 1040.0,
-  "risk_reward_ratio": 2.0,
+  "stop_loss": 995.5,
+  "target": 1009.5,
+  "risk_reward_ratio": 2.1,
   "setup_quality_score": 85,
   "reasons": ["Reason 1 based on chart graph", "Reason 2 based on indicators"],
   "invalidation_conditions": ["Condition that voids setup"],
@@ -135,16 +135,20 @@ class GeminiAIProvider(BaseAIProvider):
         supports = tech.get("support_resistance", {}).get("support_levels", [ltp * 0.98])
         resistances = tech.get("support_resistance", {}).get("resistance_levels", [ltp * 1.04])
 
-        atr = float(indicators.get("atr", ltp * 0.015))
+        atr = float(indicators.get("atr", ltp * 0.005))
+        # Clamp intraday stop distance to realistic 0.35% - 0.60% of LTP
+        min_sl_dist = ltp * 0.0035
+        max_sl_dist = ltp * 0.0060
 
         if bias == "BULLISH" and score >= 75:
             signal = "BUY"
             action = "WAIT_FOR_ENTRY"
             entry = ltp
-            calc_sl = round(float(supports[0]) - (atr * 0.5), 2) if supports else round(ltp - (atr * 1.5), 2)
-            stop_loss = min(calc_sl, round(ltp - (atr * 1.0), 2))
-            risk = max(entry - stop_loss, 0.05 * entry)
-            target = round(entry + (risk * 2.2), 2)
+            raw_sl = float(supports[0]) - (atr * 0.3) if supports else (ltp - atr)
+            raw_risk = max(entry - raw_sl, atr * 0.8)
+            risk = min(max(raw_risk, min_sl_dist), max_sl_dist)
+            stop_loss = round(entry - risk, 2)
+            target = round(entry + (risk * 2.05), 2)
             rrr = round((target - entry) / (risk + 1e-9), 2)
             quality_score = min(score + 5, 95)
             invalidation = [
@@ -155,10 +159,11 @@ class GeminiAIProvider(BaseAIProvider):
             signal = "SELL"
             action = "WAIT_FOR_ENTRY"
             entry = ltp
-            calc_sl = round(float(resistances[0]) + (atr * 0.5), 2) if resistances else round(ltp + (atr * 1.5), 2)
-            stop_loss = max(calc_sl, round(ltp + (atr * 1.0), 2))
-            risk = max(stop_loss - entry, 0.05 * entry)
-            target = round(entry - (risk * 2.2), 2)
+            raw_sl = float(resistances[0]) + (atr * 0.3) if resistances else (ltp + atr)
+            raw_risk = max(raw_sl - entry, atr * 0.8)
+            risk = min(max(raw_risk, min_sl_dist), max_sl_dist)
+            stop_loss = round(entry + risk, 2)
+            target = round(entry - (risk * 2.05), 2)
             rrr = round((entry - target) / (risk + 1e-9), 2)
             quality_score = min(85, 100 - score)
             invalidation = [
