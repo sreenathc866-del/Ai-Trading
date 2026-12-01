@@ -39,7 +39,7 @@ Return ONLY valid JSON matching this exact structure:
 class GeminiAIProvider(BaseAIProvider):
     def __init__(self):
         self.api_key = settings.GEMINI_API_KEY or os.environ.get("GEMINI_API_KEY", "")
-        self.model_name = "gemini-2.5-flash"
+        self.model_name = "gemini-3-flash-preview"
         self.model = None
         self._initialized = False
         self._init_client()
@@ -52,13 +52,12 @@ class GeminiAIProvider(BaseAIProvider):
                 import google.generativeai as genai
                 genai.configure(api_key=self.api_key)
                 
-                # Priority order: Highest efficiency & speed for live stock market execution
+                # Priority order: Verified active low-latency Gemini models
                 candidates = [
-                    "gemini-2.5-flash",
+                    "gemini-3-flash-preview",
+                    "gemini-flash-latest",
                     "gemini-2.5-flash-lite",
-                    "gemini-2.0-flash",
-                    "gemini-1.5-flash",
-                    "gemini-1.5-pro"
+                    "gemini-3.1-flash-lite-preview"
                 ]
                 selected_model = None
                 for c in candidates:

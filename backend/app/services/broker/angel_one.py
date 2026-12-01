@@ -1,4 +1,6 @@
 import logging
+import threading
+import time
 from typing import Dict, Any, List, Optional
 from datetime import datetime, timedelta
 import pandas as pd
@@ -13,8 +15,8 @@ logger = logging.getLogger(__name__)
 class AngelOneBroker(BaseBroker):
     """
     Angel One SmartAPI adapter implementing BaseBroker.
-    Handles TOTP-based authentication, historical candle data retrieval,
-    quotes, and robust error recovery.
+    Handles TOTP-based authentication, rate-limited historical candle data retrieval,
+    live quotes with TTL caching, and robust error recovery.
     """
 
     def __init__(self):
@@ -27,6 +29,12 @@ class AngelOneBroker(BaseBroker):
         self.feed_token = None
         self.refresh_token = None
         self._connected = False
+        self._candle_lock = threading.Lock()
+        self._last_candle_ts = 0.0
+        self._candle_cache: Dict[str, tuple[float, pd.DataFrame]] = {}
+        self._quote_lock = threading.Lock()
+        self._last_quote_ts = 0.0
+        self._quote_cache: Dict[str, tuple[float, Dict[str, Any]]] = {}
 
     def connect(self) -> bool:
         """
@@ -81,9 +89,22 @@ class AngelOneBroker(BaseBroker):
         to_date: Optional[str] = None
     ) -> pd.DataFrame:
         """
-        Fetches historical candles from Angel One or generates realistic historical sequence
-        for backtesting/development when API credentials are unset.
+        Fetches rate-limited historical candles from Angel One (max ~2.3 req/sec)
+        with a 45s cache, tagging df.attrs['is_live'] accurately.
         """
+        sym_upper = symbol.upper()
+        meta = NSE_STOCKS_REGISTRY.get(sym_upper)
+        resolved_token = str(token) if (token and str(token) != "0") else (str(meta["token"]) if meta else "")
+        resolved_exchange = exchange or (meta["exchange"] if meta else "NSE")
+
+        cache_key = f"{sym_upper}:{interval}"
+        now_ts = time.time()
+        cached = self._candle_cache.get(cache_key)
+        if cached and (now_ts - cached[0]) < 45.0:
+            df_copy = cached[1].copy()
+            df_copy.attrs["is_live"] = True
+            return df_copy
+
         active_api = self.smart_api if (self._connected and self.smart_api) else None
         if not active_api:
             try:
@@ -95,36 +116,86 @@ class AngelOneBroker(BaseBroker):
             except Exception:
                 pass
 
-        if active_api:
-            try:
-                historic_params = {
-                    "exchange": exchange,
-                    "symboltoken": token,
-                    "interval": interval,
-                    "fromdate": from_date or (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d 09:15"),
-                    "todate": to_date or datetime.now().strftime("%Y-%m-%d 15:30")
-                }
-                response = active_api.getCandleData(historic_params)
-                if response and response.get("status") and response.get("data"):
-                    df = pd.DataFrame(
-                        response["data"], 
-                        columns=["timestamp", "open", "high", "low", "close", "volume"]
-                    )
-                    df["timestamp"] = pd.to_datetime(df["timestamp"])
-                    if len(df) >= 20:
-                        return df
-                else:
-                    logger.warning(f"Angel One candle query returned empty: {response.get('message') if isinstance(response, dict) else response}")
-            except Exception as e:
-                logger.error(f"Error fetching historical data from Angel One: {e}")
+        if active_api and resolved_token:
+            historic_params = {
+                "exchange": resolved_exchange,
+                "symboltoken": resolved_token,
+                "interval": interval,
+                "fromdate": from_date or (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d 09:15"),
+                "todate": to_date or datetime.now().strftime("%Y-%m-%d 15:30")
+            }
+            for attempt in range(2):
+                try:
+                    with self._candle_lock:
+                        elapsed = time.time() - self._last_candle_ts
+                        if elapsed < 0.42:
+                            time.sleep(0.42 - elapsed)
+                        response = active_api.getCandleData(historic_params)
+                        self._last_candle_ts = time.time()
 
-        # Fallback realistic simulator for development / offline testing
-        return self._generate_simulated_candles(symbol, interval)
+                    if isinstance(response, dict) and response.get("status") and response.get("data"):
+                        df = pd.DataFrame(
+                            response["data"],
+                            columns=["timestamp", "open", "high", "low", "close", "volume"]
+                        )
+                        df["timestamp"] = pd.to_datetime(df["timestamp"])
+                        for col in ["open", "high", "low", "close", "volume"]:
+                            df[col] = pd.to_numeric(df[col], errors="coerce")
+                        df = df.dropna(subset=["close"])
+                        if len(df) >= 20:
+                            df.attrs["is_live"] = True
+                            self._candle_cache[cache_key] = (time.time(), df.copy())
+                            return df
+                    else:
+                        msg = response.get("message") if isinstance(response, dict) else str(response)
+                        logger.warning(f"Angel One candle query empty for {symbol}: {msg}")
+                        if attempt == 0 and "rate" in str(msg).lower():
+                            time.sleep(0.7)
+                            continue
+                        break
+                except Exception as e:
+                    err_s = str(e)
+                    logger.error(f"Error fetching historical data from Angel One for {symbol}: {err_s}")
+                    if attempt == 0 and "rate" in err_s.lower():
+                        time.sleep(0.7)
+                        continue
+                    break
+
+        # Fallback realistic simulator for offline/chart preview ONLY (never used for live orders)
+        df_sim = self._generate_simulated_candles(symbol, interval)
+        df_sim.attrs["is_live"] = False
+        return df_sim
 
     def get_quote(self, symbol: str, token: str, exchange: str = "NSE") -> Dict[str, Any]:
         """
-        Fetches LTP quote from Angel One SmartAPI or realistic calibrated live market prices.
+        Fetches LTP quote from Angel One SmartAPI with 3s TTL cache and proper NSE token lookup.
         """
+        sym_upper = symbol.upper()
+        sym_clean = sym_upper.replace(" ", "")
+        meta = NSE_STOCKS_REGISTRY.get(sym_upper)
+
+        trading_symbol = symbol
+        resolved_exchange = exchange or (meta["exchange"] if meta else "NSE")
+        resolved_token = str(token) if (token and str(token) != "0") else (str(meta["token"]) if meta else "")
+
+        if sym_clean in ["NIFTY50", "NIFTY"]:
+            trading_symbol = "Nifty 50"
+            resolved_exchange = "NSE"
+            resolved_token = "99926000"
+        elif sym_clean in ["BANKNIFTY", "NIFTYBANK"]:
+            trading_symbol = "Nifty Bank"
+            resolved_exchange = "NSE"
+            resolved_token = "99926009"
+        elif meta:
+            trading_symbol = meta["symbol"]
+            resolved_token = str(meta["token"])
+            resolved_exchange = meta["exchange"]
+
+        cache_key = f"Q:{sym_upper}"
+        cached_q = self._quote_cache.get(cache_key)
+        if cached_q and (time.time() - cached_q[0]) < 3.0:
+            return cached_q[1]
+
         active_api = self.smart_api if (self._connected and self.smart_api) else None
         if not active_api:
             try:
@@ -136,21 +207,16 @@ class AngelOneBroker(BaseBroker):
             except Exception:
                 pass
 
-        if active_api:
-            trading_symbol = symbol
-            sym_clean = symbol.upper().replace(" ", "")
-            if sym_clean in ["NIFTY50", "NIFTY"]:
-                trading_symbol = "Nifty 50"
-                exchange = "NSE"
-                token = "99926000"
-            elif sym_clean in ["BANKNIFTY", "NIFTYBANK"]:
-                trading_symbol = "Nifty Bank"
-                exchange = "NSE"
-                token = "99926009"
-
+        if active_api and resolved_token and resolved_token != "0":
             try:
-                response = active_api.ltpData(exchange, trading_symbol, token)
-                if response and response.get("status") and response.get("data"):
+                with self._quote_lock:
+                    elapsed = time.time() - self._last_quote_ts
+                    if elapsed < 0.15:
+                        time.sleep(0.15 - elapsed)
+                    response = active_api.ltpData(resolved_exchange, trading_symbol, resolved_token)
+                    self._last_quote_ts = time.time()
+
+                if isinstance(response, dict) and response.get("status") and response.get("data"):
                     data = response["data"]
                     live_ltp = float(data.get("ltp", 0))
                     if live_ltp > 0:
@@ -160,9 +226,9 @@ class AngelOneBroker(BaseBroker):
                         low_val = float(data.get("low", 0))
                         chg = round(live_ltp - close_val, 2) if close_val > 0 else 0.0
                         chg_pct = round((chg / close_val) * 100, 2) if close_val > 0 else 0.0
-                        return {
+                        res_q = {
                             "symbol": symbol,
-                            "token": token,
+                            "token": resolved_token,
                             "ltp": live_ltp,
                             "open": open_val,
                             "high": high_val,
@@ -172,6 +238,8 @@ class AngelOneBroker(BaseBroker):
                             "percent_change": chg_pct,
                             "source": "ANGEL_ONE"
                         }
+                        self._quote_cache[cache_key] = (time.time(), res_q)
+                        return res_q
             except Exception as e:
                 logger.error(f"Error getting quote from Angel One for {symbol}: {e}")
 
@@ -230,7 +298,9 @@ class AngelOneBroker(BaseBroker):
     def _generate_simulated_candles(self, symbol: str, interval: str) -> pd.DataFrame:
         """Generates realistic OHLCV historical bars for strategy testing without live market feeds."""
         import numpy as np
-        quote = self.get_quote(symbol, "0")
+        meta = NSE_STOCKS_REGISTRY.get(symbol.upper())
+        tok = str(meta["token"]) if meta else "0"
+        quote = self.get_quote(symbol, tok)
         base_price = quote["ltp"]
 
         # Map interval string to pandas frequency and bar count

@@ -239,11 +239,13 @@ export const App: React.FC = () => {
   });
   const [isRefreshingFunds, setIsRefreshingFunds] = useState(false);
   const [isExitingAll, setIsExitingAll] = useState(false);
+  const [liveSessionPnl, setLiveSessionPnl] = useState<number>(0);
 
-  // Real Dynamic Portfolio Calculations (Reflecting Real Demat Balance)
+  // Real Dynamic Portfolio Calculations (Reflecting Real Demat Balance & Live Angel One M2M)
   const startingCapital = funds.is_live && funds.net_balance > 0 ? funds.net_balance : 0;
   const investedCapital = paperPositions.reduce((acc, p) => acc + (p.entry_price * p.quantity), 0);
-  const todayRealizedPnl = closedTrades.reduce((acc, p) => acc + (p.realized_pnl || 0), 0);
+  const closedRealizedSum = closedTrades.reduce((acc, p) => acc + (p.realized_pnl || 0), 0);
+  const todayRealizedPnl = funds.is_live ? liveSessionPnl : closedRealizedSum;
   const totalTradesCount = closedTrades.length;
   const winningTradesCount = closedTrades.filter(p => (p.realized_pnl || 0) > 0).length;
   const losingTradesCount = closedTrades.filter(p => (p.realized_pnl || 0) <= 0).length;
@@ -313,8 +315,14 @@ export const App: React.FC = () => {
         if (learning) setLearningReport(learning);
         if (cb) setCircuitBreaker(cb);
         if (brokerFunds) setFunds(brokerFunds);
-        if (paperSummary && paperSummary.open_positions) {
-          setPaperPositions(paperSummary.open_positions);
+        if (paperSummary) {
+          if (paperSummary.open_positions) {
+            setPaperPositions(paperSummary.open_positions);
+          }
+          setLiveSessionPnl(Math.round(((paperSummary.today_realized_pnl || 0) + (paperSummary.unrealized_pnl || 0)) * 100) / 100);
+          api.getPaperTradeHistory().then(hist => {
+            if (active && hist) setClosedTrades(hist);
+          }).catch(() => {});
         }
       } catch (err) {
         console.warn("Error fetching initial backend data:", err);
@@ -337,8 +345,17 @@ export const App: React.FC = () => {
         if (overview) {
           setMarket(overview);
         }
-        if (summary && summary.open_positions) {
-          setPaperPositions(summary.open_positions);
+        if (summary) {
+          if (summary.open_positions) {
+            setPaperPositions(summary.open_positions);
+          }
+          const totalM2m = (summary.today_realized_pnl || 0) + (summary.unrealized_pnl || 0);
+          setLiveSessionPnl(Math.round(totalM2m * 100) / 100);
+          if ((summary.total_paper_trades || 0) !== closedTrades.length) {
+            api.getPaperTradeHistory().then(hist => {
+              if (hist) setClosedTrades(hist);
+            }).catch(() => {});
+          }
         }
       } catch (e) {
         // quiet background refresh

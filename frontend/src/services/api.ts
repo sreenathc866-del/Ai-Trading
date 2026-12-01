@@ -261,6 +261,10 @@ export const api = {
     });
   },
 
+  async getPaperTradeHistory(): Promise<PaperPosition[]> {
+    return fetchJson<PaperPosition[]>(`${BASE_URL}/trades/history`, undefined, []);
+  },
+
   async getBrokerFunds(): Promise<{
     is_live: boolean;
     client_code: string;
