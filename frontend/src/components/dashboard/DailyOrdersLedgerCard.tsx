@@ -6,7 +6,8 @@ import {
   XOctagon, 
   AlertTriangle, 
   CheckCircle2, 
-  Clock
+  Clock,
+  ArrowUpRight
 } from 'lucide-react';
 import type { PaperPosition } from '../../types';
 
@@ -16,6 +17,7 @@ interface DailyOrdersLedgerProps {
   onClosePosition: (id: string, currentPrice: number) => void;
   onExitAllPositions: () => void;
   isExitingAll?: boolean;
+  onSelectTrade?: (pos: PaperPosition) => void;
 }
 
 export const DailyOrdersLedgerCard: React.FC<DailyOrdersLedgerProps> = ({
@@ -23,7 +25,8 @@ export const DailyOrdersLedgerCard: React.FC<DailyOrdersLedgerProps> = ({
   closedTrades,
   onClosePosition,
   onExitAllPositions,
-  isExitingAll = false
+  isExitingAll = false,
+  onSelectTrade
 }) => {
   const [filter, setFilter] = useState<'ALL' | 'OPEN' | 'CLOSED'>('ALL');
   const [showConfirmPanic, setShowConfirmPanic] = useState(false);
@@ -171,14 +174,22 @@ export const DailyOrdersLedgerCard: React.FC<DailyOrdersLedgerProps> = ({
                   const isProfit = pnl >= 0;
 
                   return (
-                    <tr key={pos.id} className="hover:bg-gray-800/30 transition">
+                    <tr
+                      key={pos.id}
+                      onClick={() => onSelectTrade && onSelectTrade(pos)}
+                      className="hover:bg-blue-600/10 cursor-pointer transition group"
+                      title={`Click to open ${pos.symbol} chart & trade setup`}
+                    >
                       <td className="py-3 px-3">
                         <div className="flex items-center gap-2">
-                          <span className="font-bold text-white text-xs">{pos.symbol}</span>
+                          <span className="font-bold text-white group-hover:text-blue-400 transition text-xs">{pos.symbol}</span>
                           <span className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold ${
                             isBuy ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
                           }`}>
                             {pos.direction}
+                          </span>
+                          <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-blue-400/80 group-hover:text-blue-300 bg-blue-500/10 border border-blue-500/20 px-1.5 py-0.5 rounded">
+                            Chart <ArrowUpRight className="w-2.5 h-2.5" />
                           </span>
                         </div>
                       </td>
@@ -210,7 +221,10 @@ export const DailyOrdersLedgerCard: React.FC<DailyOrdersLedgerProps> = ({
                       <td className="py-3 px-3 text-right">
                         {isOpen ? (
                           <button
-                            onClick={() => onClosePosition(pos.id, pos.current_price || pos.entry_price)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onClosePosition(pos.id, pos.current_price || pos.entry_price);
+                            }}
                             className="px-2.5 py-1 rounded bg-rose-600/20 hover:bg-rose-600/30 text-rose-400 hover:text-rose-300 border border-rose-500/30 text-[11px] font-bold transition"
                             title="Manually exit this position at current price"
                           >
@@ -238,14 +252,21 @@ export const DailyOrdersLedgerCard: React.FC<DailyOrdersLedgerProps> = ({
               const isProfit = pnl >= 0;
 
               return (
-                <div key={pos.id} className="p-3.5 rounded-lg bg-[#0E121A] border border-[#232936] space-y-2.5 text-xs">
+                <div
+                  key={pos.id}
+                  onClick={() => onSelectTrade && onSelectTrade(pos)}
+                  className="p-3.5 rounded-lg bg-[#0E121A] hover:bg-[#131926] border border-[#232936] hover:border-blue-500/40 space-y-2.5 text-xs cursor-pointer transition"
+                >
                   <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-bold text-white text-sm">{pos.symbol}</span>
                       <span className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold ${
                         isBuy ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
                       }`}>
                         {pos.direction} &bull; {pos.quantity} Qty
+                      </span>
+                      <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-blue-400 bg-blue-500/10 border border-blue-500/20 px-1.5 py-0.5 rounded">
+                        Chart <ArrowUpRight className="w-2.5 h-2.5" />
                       </span>
                     </div>
 
@@ -294,7 +315,10 @@ export const DailyOrdersLedgerCard: React.FC<DailyOrdersLedgerProps> = ({
 
                     {isOpen ? (
                       <button
-                        onClick={() => onClosePosition(pos.id, pos.current_price || pos.entry_price)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onClosePosition(pos.id, pos.current_price || pos.entry_price);
+                        }}
                         className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs shadow-md transition"
                       >
                         Exit Trade

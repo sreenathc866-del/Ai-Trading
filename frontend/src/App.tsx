@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   TrendingUp,
   TrendingDown,
@@ -33,7 +33,7 @@ import type {
   PendingTradeApproval,
   AIHistoricalLearningReport
 } from './types';
-import { LightweightCandleChart } from './components/charts/LightweightCandleChart';
+import { LightweightCandleChart, type ChartSetupLevels } from './components/charts/LightweightCandleChart';
 import { TechnicalDiagnosticCard } from './components/dashboard/TechnicalDiagnosticCard';
 import { AISignalCard } from './components/dashboard/AISignalCard';
 import { PositionSizingCard } from './components/dashboard/PositionSizingCard';
@@ -130,6 +130,8 @@ export const App: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<"dashboard" | "scanner" | "chart" | "signals" | "paper" | "history" | "risk">("dashboard");
   const [selectedSymbol, setSelectedSymbol] = useState<string>("RELIANCE");
+  const [selectedTradeSetup, setSelectedTradeSetup] = useState<PaperPosition | null>(null);
+  const mainScrollRef = useRef<HTMLElement>(null);
   const [selectedTimeframe, setSelectedTimeframe] = useState<string>("FIFTEEN_MINUTE");
   const [isLoadingCandles, setIsLoadingCandles] = useState<boolean>(false);
   const [candles, setCandles] = useState<Candle[]>([]);
@@ -451,6 +453,57 @@ export const App: React.FC = () => {
     if (filterTrend === "ALL") return true;
     return q.trend === filterTrend;
   });
+
+  const handleOpenTradeChart = (pos: PaperPosition) => {
+    setSelectedSymbol(pos.symbol);
+    setSelectedTradeSetup(pos);
+    setActiveTab("chart");
+    setTimeout(() => {
+      mainScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }, 30);
+  };
+
+  const activeTradeForChart: PaperPosition | null = (() => {
+    if (selectedTradeSetup && selectedTradeSetup.symbol === selectedSymbol) {
+      if (selectedTradeSetup.status === "OPEN") {
+        return paperPositions.find(p => p.id === selectedTradeSetup.id) || selectedTradeSetup;
+      }
+      return selectedTradeSetup;
+    }
+    return paperPositions.find(p => p.symbol === selectedSymbol) || null;
+  })();
+
+  const chartSetupLevels: ChartSetupLevels | null = activeTradeForChart
+    ? {
+        source: "TRADE",
+        direction: activeTradeForChart.direction,
+        quantity: activeTradeForChart.quantity,
+        entryPrice: activeTradeForChart.entry_price,
+        currentOrExitPrice:
+          activeTradeForChart.status === "CLOSED"
+            ? activeTradeForChart.exit_price || activeTradeForChart.current_price || activeTradeForChart.entry_price
+            : activeTradeForChart.current_price || activeTradeForChart.entry_price,
+        stopLoss: activeTradeForChart.stop_loss,
+        target: activeTradeForChart.target,
+        aiStopLoss: aiSignal && aiSignal.symbol === selectedSymbol ? aiSignal.stop_loss : 0,
+        aiTarget: aiSignal && aiSignal.symbol === selectedSymbol ? aiSignal.target : 0,
+        status: activeTradeForChart.status,
+        pnl:
+          activeTradeForChart.status === "OPEN"
+            ? activeTradeForChart.unrealized_pnl || 0
+            : activeTradeForChart.realized_pnl || 0,
+        exitReason: activeTradeForChart.exit_reason,
+      }
+    : aiSignal && aiSignal.symbol === selectedSymbol && aiSignal.entry_price > 0
+    ? {
+        source: "AI_SIGNAL",
+        direction: aiSignal.signal === "BUY" || aiSignal.signal === "SELL" ? aiSignal.signal : aiSignal.trend,
+        entryPrice: aiSignal.entry_price,
+        stopLoss: aiSignal.stop_loss,
+        target: aiSignal.target,
+      }
+    : null;
 
   const handleToggleEmergencyStop = async () => {
     const nextState = !circuitBreaker.emergency_stop_active;
@@ -890,7 +943,7 @@ export const App: React.FC = () => {
         </aside>
 
         {/* Content Area */}
-        <main className="flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-6 space-y-4 sm:space-y-6 w-full max-w-full min-w-0">
+        <main ref={mainScrollRef} className="flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-6 space-y-4 sm:space-y-6 w-full max-w-full min-w-0">
           {/* TAB 1: DASHBOARD (FIRST PAGE) */}
           {activeTab === "dashboard" && (
             <div className="space-y-4 sm:space-y-6">
@@ -1039,6 +1092,7 @@ export const App: React.FC = () => {
                 onClosePosition={handleClosePosition}
                 onExitAllPositions={handleExitAllPositions}
                 isExitingAll={isExitingAll}
+                onSelectTrade={handleOpenTradeChart}
               />
 
               {/* 6. FIRST PAGE: DAILY RISK & PROFIT SCENARIO ENGINE (HOW LOSS & PROFIT CAN OCCUR) */}
@@ -1200,10 +1254,21 @@ export const App: React.FC = () => {
               {/* Stock Selector Pill Bar */}
               <div className="flex items-center gap-2 overflow-x-auto pb-1 bg-[#151922] border border-[#232936] rounded-xl p-3">
                 <span className="text-xs text-gray-400 font-semibold uppercase pr-2 whitespace-nowrap">Select Instrument:</span>
+                {!quotes.some(q => q.symbol === selectedSymbol) && (
+                  <button
+                    onClick={() => setSelectedSymbol(selectedSymbol)}
+                    className="px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 whitespace-nowrap bg-blue-600 text-white shadow-sm shadow-blue-500/30"
+                  >
+                    <span>{selectedSymbol}</span>
+                  </button>
+                )}
                 {quotes.map(q => (
                   <button
                     key={q.symbol}
-                    onClick={() => setSelectedSymbol(q.symbol)}
+                    onClick={() => {
+                      setSelectedTradeSetup(null);
+                      setSelectedSymbol(q.symbol);
+                    }}
                     className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 whitespace-nowrap ${selectedSymbol === q.symbol
                       ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/30'
                       : 'bg-[#0E121A] border border-[#232936] text-gray-400 hover:text-white'
@@ -1222,6 +1287,8 @@ export const App: React.FC = () => {
                 timeframe={selectedTimeframe}
                 onTimeframeChange={(tf) => setSelectedTimeframe(tf)}
                 isLoading={isLoadingCandles}
+                setupLevels={chartSetupLevels}
+                onBack={() => setActiveTab("dashboard")}
               />
 
               {/* Gemini AI Signal Evaluation & Immediate Take Trade Execution */}
@@ -1299,6 +1366,7 @@ export const App: React.FC = () => {
               <PaperPositionsTable
                 positions={paperPositions}
                 onClosePosition={handleClosePosition}
+                onSelectTrade={handleOpenTradeChart}
               />
             </div>
           )}

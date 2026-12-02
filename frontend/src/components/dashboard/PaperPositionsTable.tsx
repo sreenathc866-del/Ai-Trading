@@ -1,13 +1,14 @@
 import React from 'react';
 import type { PaperPosition } from '../../types';
-import { Wallet, XCircle, TrendingUp, TrendingDown } from 'lucide-react';
+import { Wallet, XCircle, TrendingUp, TrendingDown, ArrowUpRight } from 'lucide-react';
 
 interface PaperPositionsTableProps {
   positions: PaperPosition[];
   onClosePosition: (id: string, currentPrice: number) => void;
+  onSelectTrade?: (pos: PaperPosition) => void;
 }
 
-export const PaperPositionsTable: React.FC<PaperPositionsTableProps> = ({ positions, onClosePosition }) => {
+export const PaperPositionsTable: React.FC<PaperPositionsTableProps> = ({ positions, onClosePosition, onSelectTrade }) => {
   return (
     <div className="bg-[#151922] border border-[#232936] rounded-xl p-5 space-y-4">
       {/* Header */}
@@ -56,10 +57,15 @@ export const PaperPositionsTable: React.FC<PaperPositionsTableProps> = ({ positi
               {positions.map((pos) => {
                 const isProfit = pos.unrealized_pnl >= 0;
                 return (
-                  <tr key={pos.id} className="hover:bg-gray-800/30">
+                  <tr
+                    key={pos.id}
+                    onClick={() => onSelectTrade && onSelectTrade(pos)}
+                    className="hover:bg-blue-600/10 cursor-pointer transition group"
+                    title={`Click to open ${pos.symbol} chart & trade setup`}
+                  >
                     <td className="py-3 font-bold text-white">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <span>{pos.symbol}</span>
+                        <span className="group-hover:text-blue-400 transition">{pos.symbol}</span>
                         {pos.strategy_name?.includes('MANUAL') ? (
                           <span className="text-[9px] bg-blue-500/20 text-blue-300 border border-blue-500/30 px-1.5 py-0.5 rounded font-mono font-bold">
                             👤 MANUAL
@@ -69,6 +75,9 @@ export const PaperPositionsTable: React.FC<PaperPositionsTableProps> = ({ positi
                             🤖 AI AUTO
                           </span>
                         )}
+                        <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-blue-400/80 group-hover:text-blue-300 bg-blue-500/10 border border-blue-500/20 px-1.5 py-0.5 rounded">
+                          Chart <ArrowUpRight className="w-2.5 h-2.5" />
+                        </span>
                       </div>
                     </td>
                     <td className="py-3">
@@ -94,7 +103,10 @@ export const PaperPositionsTable: React.FC<PaperPositionsTableProps> = ({ positi
                     </td>
                     <td className="py-3">
                       <button
-                        onClick={() => onClosePosition(pos.id, pos.current_price)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onClosePosition(pos.id, pos.current_price);
+                        }}
                         className="flex items-center gap-1 px-2.5 py-1 rounded bg-rose-600/20 text-rose-400 hover:bg-rose-600/30 text-xs font-semibold transition"
                       >
                         <XCircle className="w-3.5 h-3.5" /> Close
