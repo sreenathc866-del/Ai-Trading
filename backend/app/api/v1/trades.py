@@ -24,6 +24,7 @@ def _to_live_position_schema(pos: dict) -> PaperPosition:
         slippage_cost=0.0,
         brokerage_cost=0.0,
         status=pos.get("status", "OPEN"),
+        segment=pos.get("segment", "FNO" if any(k in str(pos.get("symbol", "")).upper() for k in ("CE", "PE", "FUT", "NIFTY")) else "EQUITY"),
         strategy_name="ANGEL_ONE_LIVE",
         exit_price=pos.get("exit_price"),
         realized_pnl=pos.get("realized_pnl"),

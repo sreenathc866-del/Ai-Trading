@@ -332,6 +332,24 @@ async def trigger_market_open_auto_trade(req: Optional[AutoTradeTriggerRequest] 
                 evaluations.append(eval_entry)
                 continue
 
+            # Charge-aware net profit check (skip trades where charges eat the profit)
+            from app.services.broker.charges import check_equity_net_viability
+            viability = check_equity_net_viability(
+                direction=eval_res.signal,
+                entry_price=eval_res.entry_price,
+                stop_loss=eval_res.stop_loss,
+                target=eval_res.target,
+                quantity=sizing.quantity,
+                min_net_profit=100.0,
+                min_net_rr=1.2,
+            )
+            if not viability["viable"]:
+                eval_entry["status"] = "CHARGES_FILTERED"
+                eval_entry["reason"] = str(viability["reason"])
+                skipped.append(f"{symbol}: {viability['reason']}")
+                evaluations.append(eval_entry)
+                continue
+
             if sizing.is_valid and sizing.quantity > 0:
                 if broker_connected:
                     try:

@@ -126,6 +126,7 @@ export interface PaperPosition {
   slippage_cost: number;
   brokerage_cost: number;
   status: "OPEN" | "CLOSED";
+  segment?: "EQUITY" | "FNO";
   strategy_name?: string;
   exit_price?: number;
   realized_pnl?: number;
@@ -302,4 +303,114 @@ export interface UserRiskSettings {
   minRiskRewardRatio: number;
   maxOpenPositions: number;
   emergencyStop: boolean;
+}
+
+export interface OptionLegQuote {
+  symbol: string;
+  token: string;
+  ltp: number;
+  oi: number;
+  change_pct: number;
+}
+
+export interface OptionChainRow {
+  strike: number;
+  is_atm: boolean;
+  ce: OptionLegQuote;
+  pe: OptionLegQuote;
+}
+
+export interface OptionChainResponse {
+  index: string;
+  spot: number;
+  spot_change: number;
+  spot_change_pct: number;
+  atm_strike: number;
+  lot_size: number;
+  expiry: string;
+  expiries: string[];
+  is_live: boolean;
+  rows: OptionChainRow[];
+}
+
+export interface AISpreadSignal {
+  index: string;
+  expiry: string;
+  lot_size: number;
+  spot: number;
+  trend: string;
+  setup_score: number;
+  actionable: boolean;
+  strategy_name: string;
+  title: string;
+  buy_leg: {
+    symbol: string;
+    token: string;
+    strike: number;
+    option_type: string;
+    ltp: number;
+  };
+  sell_leg: {
+    symbol: string;
+    token: string;
+    strike: number;
+    option_type: string;
+    ltp: number;
+  };
+  net_entry_premium: number;
+  stop_loss_premium: number;
+  target_premium: number;
+  net_cost_inr: number;
+  estimated_charges: number;
+  risk_inr: number;
+  reward_inr: number;
+  risk_reward: number;
+  reasons: string[];
+}
+
+export interface FnoPosition {
+  id: string;
+  symbol: string;
+  underlying: string;
+  expiry: string;
+  buy_symbol: string;
+  sell_symbol?: string | null;
+  direction: "BUY" | "SELL";
+  lots: number;
+  lot_size: number;
+  quantity: number;
+  legs: number;
+  entry_price: number;
+  current_price: number;
+  stop_loss: number;
+  target: number;
+  unrealized_pnl: number;
+  unrealized_pnl_pct: number;
+  brokerage_cost: number;
+  status: "OPEN" | "CLOSED";
+  segment: "FNO";
+  strategy_name: string;
+  exit_price?: number | null;
+  realized_pnl?: number | null;
+  exit_reason?: string | null;
+  opened_at: string;
+  closed_at?: string | null;
+}
+
+export interface FnoSummary {
+  open_positions: FnoPosition[];
+  closed_trades: FnoPosition[];
+  today_realized_pnl: number;
+  unrealized_pnl: number;
+  total_m2m: number;
+  total_trades: number;
+  winning_trades: number;
+  losing_trades: number;
+  win_rate: number;
+  max_loss_inr: number;
+  profit_target_inr: number;
+  locked_for_day: boolean;
+  lock_reason?: string | null;
+  auto_trade_active: boolean;
+  last_auto_message: string;
 }

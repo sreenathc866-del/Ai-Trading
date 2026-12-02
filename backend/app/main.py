@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.core.websocket import ws_manager
-from app.api.v1 import user, market, technical, signals, risk, trades, backtest, live_broker, modes, learning
+from app.api.v1 import user, market, technical, signals, risk, trades, backtest, live_broker, modes, learning, fno
 
 logging.basicConfig(
     level=logging.INFO if settings.DEBUG else logging.WARNING,
@@ -64,6 +64,7 @@ app.include_router(backtest.router, prefix=f"{settings.API_V1_STR}/backtest", ta
 app.include_router(live_broker.router, prefix=f"{settings.API_V1_STR}/broker", tags=["Angel One Live Broker"])
 app.include_router(modes.router, prefix=f"{settings.API_V1_STR}/modes", tags=["Trading Modes & Approvals"])
 app.include_router(learning.router, prefix=f"{settings.API_V1_STR}/learning", tags=["AI Performance Learning"])
+app.include_router(fno.router, prefix=f"{settings.API_V1_STR}/fno", tags=["F&O Options & Spreads"])
 
 @app.get("/health", tags=["Health"])
 async def health_check():

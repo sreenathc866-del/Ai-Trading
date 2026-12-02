@@ -31,7 +31,8 @@ import type {
   LiveOrderResponse,
   ExecutionMode,
   PendingTradeApproval,
-  AIHistoricalLearningReport
+  AIHistoricalLearningReport,
+  FnoSummary
 } from './types';
 import { LightweightCandleChart, type ChartSetupLevels } from './components/charts/LightweightCandleChart';
 import { TechnicalDiagnosticCard } from './components/dashboard/TechnicalDiagnosticCard';
@@ -46,6 +47,7 @@ import { DailyRiskProfitEngineCard } from './components/dashboard/DailyRiskProfi
 import { DematFundsCard } from './components/dashboard/DematFundsCard';
 import { DailyOrdersLedgerCard } from './components/dashboard/DailyOrdersLedgerCard';
 import { MarketOpenAutoTradeCard } from './components/dashboard/MarketOpenAutoTradeCard';
+import { FnoWorkspace } from './components/fno/FnoWorkspace';
 import { IPhonePasscodeLock } from './components/auth/IPhonePasscodeLock';
 import { api } from './services/api';
 
@@ -128,6 +130,8 @@ export const App: React.FC = () => {
     }
   ]);
 
+  const [marketSegment, setMarketSegment] = useState<"STOCKS" | "FNO">("STOCKS");
+  const [fnoSummary, setFnoSummary] = useState<FnoSummary | null>(null);
   const [activeTab, setActiveTab] = useState<"dashboard" | "scanner" | "chart" | "signals" | "paper" | "history" | "risk">("dashboard");
   const [selectedSymbol, setSelectedSymbol] = useState<string>("RELIANCE");
   const [selectedTradeSetup, setSelectedTradeSetup] = useState<PaperPosition | null>(null);
@@ -332,20 +336,34 @@ export const App: React.FC = () => {
     };
 
     fetchInitialData();
+    api.getFnoSummary().then(s => { if (active && s) setFnoSummary(s); }).catch(() => {});
     return () => { active = false; };
   }, [filterTrend]);
+
+  const refreshFnoSummary = async () => {
+    try {
+      const s = await api.getFnoSummary();
+      if (s) setFnoSummary(s);
+    } catch {
+      // quiet
+    }
+  };
 
   // Real-time live polling for Market Overview (NIFTY 50, BANKNIFTY) and open paper positions
   useEffect(() => {
     if (!isAuthenticated) return;
     const interval = setInterval(async () => {
       try {
-        const [overview, summary] = await Promise.all([
+        const [overview, summary, fnoData] = await Promise.all([
           api.getMarketOverview().catch(() => null),
-          api.getPaperTradingSummary().catch(() => null)
+          api.getPaperTradingSummary().catch(() => null),
+          api.getFnoSummary().catch(() => null)
         ]);
         if (overview) {
           setMarket(overview);
+        }
+        if (fnoData) {
+          setFnoSummary(fnoData);
         }
         if (summary) {
           if (summary.open_positions) {
@@ -722,11 +740,37 @@ export const App: React.FC = () => {
           </div>
           <div>
             <h1 className="text-sm sm:text-base font-bold tracking-tight">AI TRADING</h1>
-            <p className="text-[10px] sm:text-xs text-gray-400 hidden xs:block">NSE / BSE</p>
+            <p className="text-[10px] sm:text-xs text-gray-400 hidden xs:block">NSE / F&amp;O</p>
           </div>
-          <span className="hidden sm:inline-block ml-2 px-2 py-0.5 text-[10px] font-semibold rounded bg-purple-500/10 text-purple-400 border border-purple-500/20">
-            {executionMode}
-          </span>
+          {/* Groww-Style Segment Switcher */}
+          <div className="flex items-center bg-[#0B0E14] border border-[#232936] p-1 rounded-xl ml-1 sm:ml-3">
+            <button
+              onClick={() => {
+                setMarketSegment("STOCKS");
+                if (activeTab === "chart") setActiveTab("dashboard");
+              }}
+              className={`px-2.5 sm:px-3 py-1 rounded-lg text-xs font-bold transition ${
+                marketSegment === "STOCKS"
+                  ? "bg-blue-600 text-white shadow-sm"
+                  : "text-gray-400 hover:text-white"
+              }`}
+            >
+              📈 Stocks
+            </button>
+            <button
+              onClick={() => {
+                setMarketSegment("FNO");
+                if (activeTab === "chart") setActiveTab("dashboard");
+              }}
+              className={`px-2.5 sm:px-3 py-1 rounded-lg text-xs font-bold transition ${
+                marketSegment === "FNO"
+                  ? "bg-purple-600 text-white shadow-sm"
+                  : "text-gray-400 hover:text-white"
+              }`}
+            >
+              ⚡ F&amp;O
+            </button>
+          </div>
         </div>
 
         {/* Indices Ticker Bar */}
@@ -944,6 +988,19 @@ export const App: React.FC = () => {
 
         {/* Content Area */}
         <main ref={mainScrollRef} className="flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-6 space-y-4 sm:space-y-6 w-full max-w-full min-w-0">
+          {/* F&O (OPTIONS) WORKSPACE WHEN F&O SEGMENT IS SELECTED */}
+          {marketSegment === "FNO" && activeTab !== "chart" ? (
+            <FnoWorkspace
+              fnoSummary={fnoSummary}
+              onRefreshFnoSummary={refreshFnoSummary}
+              onOpenIndexChart={(indexName) => {
+                setSelectedSymbol(indexName);
+                setSelectedTradeSetup(null);
+                setActiveTab("chart");
+              }}
+            />
+          ) : (
+            <>
           {/* TAB 1: DASHBOARD (FIRST PAGE) */}
           {activeTab === "dashboard" && (
             <div className="space-y-4 sm:space-y-6">
@@ -1085,10 +1142,10 @@ export const App: React.FC = () => {
                 </button>
               </div>
 
-              {/* 5. THAT DAY TAKEN ORDERS LEDGER WITH INDIVIDUAL "EXIT TRADE" BUTTONS & PANIC EXIT ALL */}
+              {/* 5. THAT DAY TAKEN ORDERS LEDGER WITH INDIVIDUAL "EXIT TRADE" BUTTONS & PANIC EXIT ALL (STOCKS ONLY) */}
               <DailyOrdersLedgerCard
-                openPositions={paperPositions}
-                closedTrades={closedTrades}
+                openPositions={paperPositions.filter(p => p.segment !== "FNO")}
+                closedTrades={closedTrades.filter(p => p.segment !== "FNO")}
                 onClosePosition={handleClosePosition}
                 onExitAllPositions={handleExitAllPositions}
                 isExitingAll={isExitingAll}
@@ -1403,6 +1460,8 @@ export const App: React.FC = () => {
                 onConfirmApproval={handleConfirmApproval}
               />
             </div>
+          )}
+            </>
           )}
         </main>
       </div>

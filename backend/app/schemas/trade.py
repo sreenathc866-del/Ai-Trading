@@ -26,6 +26,7 @@ class PaperPosition(BaseModel):
     slippage_cost: float
     brokerage_cost: float
     status: str = Field(default="OPEN", description="'OPEN', 'CLOSED'")
+    segment: str = Field(default="EQUITY", description="'EQUITY' or 'FNO'")
     strategy_name: Optional[str] = Field(default="AI_AUTO_TRADE", description="Source of trade: AI_AUTO_TRADE or MANUAL")
     exit_price: Optional[float] = None
     realized_pnl: Optional[float] = None

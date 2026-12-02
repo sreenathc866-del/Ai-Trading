@@ -12,7 +12,11 @@ import type {
   BrokerConnectionStatus,
   TradingModeStatus,
   LiveOrderResponse,
-  AIHistoricalLearningReport
+  AIHistoricalLearningReport,
+  OptionChainResponse,
+  AISpreadSignal,
+  FnoSummary,
+  FnoPosition
 } from '../types';
 
 // In production (e.g. Render where frontend and backend are served together),
@@ -327,6 +331,83 @@ export const api = {
   async toggleEmergencyStop(active: boolean) {
     return fetchJson(`${BASE_URL}/risk/emergency-stop?active=${active}`, {
       method: "POST"
+    });
+  },
+
+  // --- F&O (OPTIONS & SPREADS) ---
+  async getFnoOptionChain(index: string = "NIFTY", expiry?: string): Promise<OptionChainResponse> {
+    const qs = new URLSearchParams({ index });
+    if (expiry) qs.set("expiry", expiry);
+    return fetchJson<OptionChainResponse>(`${BASE_URL}/fno/chain?${qs.toString()}`);
+  },
+
+  async getFnoAiSpread(index: string = "NIFTY", expiry?: string): Promise<AISpreadSignal> {
+    const qs = new URLSearchParams({ index });
+    if (expiry) qs.set("expiry", expiry);
+    return fetchJson<AISpreadSignal>(`${BASE_URL}/fno/ai-spread?${qs.toString()}`);
+  },
+
+  async getFnoSummary(): Promise<FnoSummary> {
+    return fetchJson<FnoSummary>(`${BASE_URL}/fno/summary`);
+  },
+
+  async setFnoRiskLimit(params: { max_loss_inr: number; profit_target_inr?: number; auto_trade_active?: boolean }): Promise<FnoSummary> {
+    return fetchJson<FnoSummary>(`${BASE_URL}/fno/risk-limit`, {
+      method: "POST",
+      body: JSON.stringify(params)
+    });
+  },
+
+  async placeFnoSpreadOrder(order: {
+    index_name: string;
+    expiry: string;
+    strategy_name: string;
+    buy_symbol: string;
+    sell_symbol: string;
+    net_entry_premium: number;
+    stop_loss_premium: number;
+    target_premium: number;
+    lots: number;
+    lot_size: number;
+  }): Promise<FnoPosition> {
+    return fetchJson<FnoPosition>(`${BASE_URL}/fno/spread-order`, {
+      method: "POST",
+      body: JSON.stringify(order)
+    });
+  },
+
+  async placeFnoSingleOrder(order: {
+    symbol: string;
+    direction: "BUY" | "SELL";
+    entry_price: number;
+    stop_loss: number;
+    target: number;
+    lots: number;
+    lot_size: number;
+  }): Promise<FnoPosition> {
+    return fetchJson<FnoPosition>(`${BASE_URL}/fno/order`, {
+      method: "POST",
+      body: JSON.stringify(order)
+    });
+  },
+
+  async closeFnoPosition(positionId: string, exitPrice?: number): Promise<FnoPosition> {
+    const qs = exitPrice !== undefined ? `?exit_price=${exitPrice}` : "";
+    return fetchJson<FnoPosition>(`${BASE_URL}/fno/close/${positionId}${qs}`, {
+      method: "POST"
+    });
+  },
+
+  async exitAllFnoPositions(): Promise<FnoPosition[]> {
+    return fetchJson<FnoPosition[]>(`${BASE_URL}/fno/exit-all`, {
+      method: "POST"
+    });
+  },
+
+  async triggerFnoAutoTrade(params?: { index_name?: string; max_loss_inr?: number; profit_target_inr?: number }) {
+    return fetchJson<{ status: string; message: string; executed_count: number; summary: FnoSummary }>(`${BASE_URL}/fno/auto-trade`, {
+      method: "POST",
+      body: JSON.stringify(params || {})
     });
   }
 };

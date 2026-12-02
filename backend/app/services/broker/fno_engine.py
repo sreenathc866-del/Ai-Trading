@@ -1,0 +1,628 @@
+"""
+F&O (Options) Engine for NIFTY & BANKNIFTY:
+- Loads & caches Angel One NFO Scrip Master (strikes, expiries, lot sizes, tokens)
+- Builds live Option Chain (with real Angel One MarketData quotes when connected, realistic fallback otherwise)
+- Generates AI Debit Spread setups (Bull Call Spread / Bear Put Spread)
+- Manages separate F&O positions, P&L, charges, SL/Target, 15:10 IST exit, and custom rupee Max Loss auto-lock
+"""
+import json
+import logging
+import math
+import os
+import tempfile
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional
+
+import requests
+
+from app.services.broker.angel_live import angel_live_broker
+from app.services.broker.angel_one import angel_broker
+from app.services.broker.charges import calculate_fno_option_charges
+from app.services.broker.instruments import get_symbol_meta
+
+logger = logging.getLogger(__name__)
+
+IST = timezone(timedelta(hours=5, minutes=30))
+SCRIP_MASTER_URL = "https://margincalculator.angelbroking.com/OpenAPI_File/files/OpenAPIScripMaster.json"
+CACHE_PATH = os.path.join(tempfile.gettempdir(), "angel_nfo_optidx_cache.json")
+
+
+class FnoEngine:
+    def __init__(self):
+        self._instruments_cache: Dict[str, List[Dict[str, Any]]] = {}
+        self._cache_loaded_at: float = 0.0
+
+        # Separate F&O ledger (never mixed with Stocks/Equity)
+        self.positions: Dict[str, Dict[str, Any]] = {}
+        self.history: List[Dict[str, Any]] = []
+
+        # User-typed Custom Max Loss & Profit Target for F&O
+        self.max_loss_inr: float = 1000.0
+        self.profit_target_inr: float = 1500.0
+        self.locked_for_day: bool = False
+        self.lock_reason: Optional[str] = None
+        self.auto_trade_active: bool = False
+        self.max_trades_per_day: int = 2
+        self.last_auto_message: str = ""
+
+    # ------------------------------------------------------------------
+    # 1. NFO Scrip Master Loading & Expiry Helpers
+    # ------------------------------------------------------------------
+    def _ensure_instruments(self) -> Dict[str, List[Dict[str, Any]]]:
+        now = time.time()
+        if self._instruments_cache and (now - self._cache_loaded_at) < 43200:
+            return self._instruments_cache
+
+        # Try loading local filtered cache if < 12 hours old
+        if os.path.exists(CACHE_PATH) and (now - os.path.getmtime(CACHE_PATH)) < 43200:
+            try:
+                with open(CACHE_PATH, "r", encoding="utf-8") as f:
+                    self._instruments_cache = json.load(f)
+                    self._cache_loaded_at = now
+                    if self._instruments_cache:
+                        return self._instruments_cache
+            except Exception:
+                pass
+
+        # Download & filter NFO OPTIDX for NIFTY and BANKNIFTY
+        try:
+            resp = requests.get(SCRIP_MASTER_URL, timeout=15)
+            if resp.status_code == 200:
+                raw = resp.json()
+                grouped: Dict[str, List[Dict[str, Any]]] = {"NIFTY": [], "BANKNIFTY": []}
+                for row in raw:
+                    if row.get("exch_seg") != "NFO" or row.get("instrumenttype") != "OPTIDX":
+                        continue
+                    name = str(row.get("name", "")).upper()
+                    if name not in grouped:
+                        continue
+                    sym = str(row.get("symbol", ""))
+                    opt_type = "CE" if sym.endswith("CE") else "PE" if sym.endswith("PE") else ""
+                    if not opt_type:
+                        continue
+                    # Angel One stores strike * 100 in scrip master
+                    raw_strike = float(row.get("strike") or 0)
+                    strike = round(raw_strike / 100.0, 2) if raw_strike > 100000 else round(raw_strike, 2)
+                    grouped[name].append({
+                        "token": str(row.get("token", "")),
+                        "symbol": sym,
+                        "name": name,
+                        "expiry": str(row.get("expiry", "")),
+                        "strike": strike,
+                        "option_type": opt_type,
+                        "lotsize": int(float(row.get("lotsize") or (75 if name == "NIFTY" else 30))),
+                    })
+                self._instruments_cache = grouped
+                self._cache_loaded_at = now
+                try:
+                    with open(CACHE_PATH, "w", encoding="utf-8") as f:
+                        json.dump(grouped, f)
+                except Exception:
+                    pass
+                logger.info(f"Loaded NFO OPTIDX master: NIFTY={len(grouped['NIFTY'])}, BANKNIFTY={len(grouped['BANKNIFTY'])}")
+                return grouped
+        except Exception as e:
+            logger.warning(f"Could not download Angel One NFO Scrip Master (using fallback): {e}")
+
+        return self._instruments_cache
+
+    def _default_expiries(self) -> List[str]:
+        """Generates next 3 Thursdays as fallback expiry labels."""
+        today = datetime.now(IST).date()
+        expiries = []
+        d = today
+        while len(expiries) < 3:
+            if d.weekday() == 3 and d >= today:  # Thursday
+                expiries.append(d.strftime("%d%b%Y").upper())
+            d += timedelta(days=1)
+        return expiries
+
+    def get_expiries(self, index_name: str = "NIFTY") -> List[str]:
+        idx = index_name.upper()
+        master = self._ensure_instruments().get(idx, [])
+        if not master:
+            return self._default_expiries()
+
+        today = datetime.now(IST).date()
+        parsed = []
+        seen = set()
+        for item in master:
+            exp = item.get("expiry", "")
+            if not exp or exp in seen:
+                continue
+            try:
+                dt = datetime.strptime(exp, "%d%b%Y").date()
+                if dt >= today:
+                    seen.add(exp)
+                    parsed.append((dt, exp))
+            except Exception:
+                continue
+        parsed.sort(key=lambda x: x[0])
+        return [p[1] for p in parsed[:6]] or self._default_expiries()
+
+    def get_spot_price(self, index_name: str = "NIFTY") -> Dict[str, Any]:
+        idx_key = "NIFTY 50" if index_name.upper() == "NIFTY" else "BANKNIFTY"
+        meta = get_symbol_meta(idx_key)
+        fallback = 24180.0 if index_name.upper() == "NIFTY" else 51890.0
+        if meta:
+            try:
+                q = angel_broker.get_quote(idx_key, meta["token"], meta["exchange"])
+                if q and q.get("ltp", 0) > 0:
+                    return {
+                        "spot": float(q["ltp"]),
+                        "change": float(q.get("change", 0.0)),
+                        "percent_change": float(q.get("percent_change", 0.0)),
+                    }
+            except Exception:
+                pass
+        return {"spot": fallback, "change": 0.0, "percent_change": 0.0}
+
+    # ------------------------------------------------------------------
+    # 2. Live Option Chain
+    # ------------------------------------------------------------------
+    def _estimate_option_premium(self, spot: float, strike: float, opt_type: str, step: int) -> float:
+        intrinsic = max(0.0, spot - strike) if opt_type == "CE" else max(0.0, strike - spot)
+        dist = abs(spot - strike)
+        base_tv = max(8.0, (step * 2.2) * math.exp(-dist / (step * 3.2)))
+        return round(intrinsic + base_tv, 2)
+
+    def get_option_chain(self, index_name: str = "NIFTY", expiry: Optional[str] = None) -> Dict[str, Any]:
+        idx = "BANKNIFTY" if "BANK" in index_name.upper() else "NIFTY"
+        step = 100 if idx == "BANKNIFTY" else 50
+        default_lot = 30 if idx == "BANKNIFTY" else 75
+
+        expiries = self.get_expiries(idx)
+        active_expiry = expiry if (expiry and expiry in expiries) else expiries[0]
+
+        spot_info = self.get_spot_price(idx)
+        spot = spot_info["spot"]
+        atm_strike = round(spot / step) * step
+        strikes = [atm_strike + (i * step) for i in range(-6, 7)]
+
+        master = self._ensure_instruments().get(idx, [])
+        contract_map: Dict[tuple, Dict[str, Any]] = {}
+        lot_size = default_lot
+        for item in master:
+            if item.get("expiry") == active_expiry and item.get("strike") in strikes:
+                contract_map[(float(item["strike"]), item["option_type"])] = item
+                lot_size = int(item.get("lotsize") or default_lot)
+
+        # Fetch live MarketData quotes from Angel One in 1 batch if connected
+        live_quotes: Dict[str, Dict[str, Any]] = {}
+        if angel_live_broker.is_connected() and angel_live_broker.smart_api and contract_map:
+            tokens = [c["token"] for c in contract_map.values() if c.get("token")]
+            if tokens:
+                try:
+                    resp = angel_live_broker.smart_api.getMarketData("FULL", {"NFO": tokens[:30]})
+                    if isinstance(resp, dict) and resp.get("status"):
+                        for item in resp.get("data", {}).get("fetched", []):
+                            tok = str(item.get("symbolToken", ""))
+                            live_quotes[tok] = {
+                                "ltp": float(item.get("ltp") or 0.0),
+                                "oi": int(float(item.get("opnInterest") or 0)),
+                                "change_pct": float(item.get("percentChange") or 0.0),
+                            }
+                except Exception as e:
+                    logger.debug(f"Option chain live batch quote skipped: {e}")
+
+        rows = []
+        for s in strikes:
+            ce_meta = contract_map.get((float(s), "CE"), {})
+            pe_meta = contract_map.get((float(s), "PE"), {})
+            ce_tok = ce_meta.get("token", f"SYN_{idx}_{active_expiry}_{int(s)}CE")
+            pe_tok = pe_meta.get("token", f"SYN_{idx}_{active_expiry}_{int(s)}PE")
+
+            ce_live = live_quotes.get(ce_tok, {})
+            pe_live = live_quotes.get(pe_tok, {})
+
+            ce_ltp = ce_live.get("ltp") or self._estimate_option_premium(spot, s, "CE", step)
+            pe_ltp = pe_live.get("ltp") or self._estimate_option_premium(spot, s, "PE", step)
+
+            rows.append({
+                "strike": s,
+                "is_atm": s == atm_strike,
+                "ce": {
+                    "symbol": ce_meta.get("symbol", f"{idx}{active_expiry}{int(s)}CE"),
+                    "token": ce_tok,
+                    "ltp": round(float(ce_ltp), 2),
+                    "oi": ce_live.get("oi") or int(max(120000, 2800000 - abs(s - atm_strike) * 4200)),
+                    "change_pct": ce_live.get("change_pct", 0.0),
+                },
+                "pe": {
+                    "symbol": pe_meta.get("symbol", f"{idx}{active_expiry}{int(s)}PE"),
+                    "token": pe_tok,
+                    "ltp": round(float(pe_ltp), 2),
+                    "oi": pe_live.get("oi") or int(max(120000, 2600000 - abs(s - atm_strike) * 3900)),
+                    "change_pct": pe_live.get("change_pct", 0.0),
+                },
+            })
+
+        return {
+            "index": idx,
+            "spot": round(spot, 2),
+            "spot_change": round(spot_info["change"], 2),
+            "spot_change_pct": round(spot_info["percent_change"], 2),
+            "atm_strike": atm_strike,
+            "lot_size": lot_size,
+            "expiry": active_expiry,
+            "expiries": expiries,
+            "is_live": bool(live_quotes),
+            "rows": rows,
+        }
+
+    # ------------------------------------------------------------------
+    # 3. AI Debit Spread Signal Generator (Low-Loss, Capped-Risk)
+    # ------------------------------------------------------------------
+    def get_ai_spread_signal(self, index_name: str = "NIFTY", expiry: Optional[str] = None) -> Dict[str, Any]:
+        from app.services.technical.engine import technical_engine
+
+        idx = "BANKNIFTY" if "BANK" in index_name.upper() else "NIFTY"
+        idx_key = "NIFTY 50" if idx == "NIFTY" else "BANKNIFTY"
+        step = 100 if idx == "BANKNIFTY" else 50
+        spread_width = 300 if idx == "BANKNIFTY" else 150
+
+        chain = self.get_option_chain(idx, expiry)
+        lot_size = chain["lot_size"]
+        atm = chain["atm_strike"]
+
+        # Analyze underlying index trend using technical engine
+        meta = get_symbol_meta(idx_key)
+        trend = "NEUTRAL"
+        score = 65
+        reasons = []
+        if meta:
+            try:
+                df = angel_broker.get_historical_data(idx_key, meta["token"], meta["exchange"], interval="FIFTEEN_MINUTE")
+                tech = technical_engine.analyze(idx_key, df)
+                trend = tech.technical_bias
+                score = int(tech.alignment_score)
+                reasons = tech.technical_reasons[:3]
+            except Exception as e:
+                logger.debug(f"Index tech analysis fallback: {e}")
+
+        direction = "BULLISH" if trend == "BULLISH" else "BEARISH" if trend == "BEARISH" else "BULLISH"
+        spread_type = "BULL_CALL_SPREAD" if direction == "BULLISH" else "BEAR_PUT_SPREAD"
+        opt_type = "CE" if direction == "BULLISH" else "PE"
+
+        buy_strike = atm
+        sell_strike = atm + spread_width if direction == "BULLISH" else atm - spread_width
+
+        row_map = {r["strike"]: r for r in chain["rows"]}
+        buy_row = row_map.get(buy_strike) or chain["rows"][len(chain["rows"]) // 2]
+        sell_row = row_map.get(sell_strike) or (
+            chain["rows"][-1] if direction == "BULLISH" else chain["rows"][0]
+        )
+
+        buy_leg = buy_row["ce"] if opt_type == "CE" else buy_row["pe"]
+        sell_leg = sell_row["ce"] if opt_type == "CE" else sell_row["pe"]
+
+        net_premium = round(max(12.0, buy_leg["ltp"] - sell_leg["ltp"]), 2)
+        net_cost = round(net_premium * lot_size, 2)
+
+        # Risk & Target anchored to small loss & 1.8x+ net reward
+        sl_pts = round(max(6.0, min(net_premium * 0.25, 600.0 / lot_size)), 2)
+        tgt_pts = round(max(sl_pts * 1.9, min(net_premium * 0.45, 1300.0 / lot_size)), 2)
+
+        sl_premium = round(max(1.0, net_premium - sl_pts), 2)
+        tgt_premium = round(net_premium + tgt_pts, 2)
+
+        charges = calculate_fno_option_charges(net_premium, tgt_premium, lot_size, legs=2)["total_charges"]
+        max_loss_inr = round((sl_pts * lot_size) + charges, 2)
+        target_profit_inr = round((tgt_pts * lot_size) - charges, 2)
+
+        actionable = trend in ("BULLISH", "BEARISH") and score >= 68
+
+        return {
+            "index": idx,
+            "expiry": chain["expiry"],
+            "lot_size": lot_size,
+            "spot": chain["spot"],
+            "trend": trend,
+            "setup_score": score,
+            "actionable": actionable,
+            "strategy_name": spread_type,
+            "title": f"{'Bull Call Spread' if spread_type == 'BULL_CALL_SPREAD' else 'Bear Put Spread'} ({idx} {chain['expiry']})",
+            "buy_leg": {
+                "symbol": buy_leg["symbol"],
+                "token": buy_leg["token"],
+                "strike": buy_row["strike"],
+                "option_type": opt_type,
+                "ltp": buy_leg["ltp"],
+            },
+            "sell_leg": {
+                "symbol": sell_leg["symbol"],
+                "token": sell_leg["token"],
+                "strike": sell_row["strike"],
+                "option_type": opt_type,
+                "ltp": sell_leg["ltp"],
+            },
+            "net_entry_premium": net_premium,
+            "stop_loss_premium": sl_premium,
+            "target_premium": tgt_premium,
+            "net_cost_inr": net_cost,
+            "estimated_charges": charges,
+            "risk_inr": max_loss_inr,
+            "reward_inr": target_profit_inr,
+            "risk_reward": round(target_profit_inr / max_loss_inr, 2) if max_loss_inr > 0 else 0.0,
+            "reasons": reasons or [f"{idx} structure aligned ({trend})"],
+        }
+
+    # ------------------------------------------------------------------
+    # 4. Separate F&O Order Execution, Monitoring & Custom Max-Loss Lock
+    # ------------------------------------------------------------------
+    def _update_lock_if_breached(self, total_m2m: float) -> None:
+        current_loss = abs(min(total_m2m, 0.0))
+        if self.max_loss_inr > 0 and current_loss >= self.max_loss_inr:
+            if any(p["status"] == "OPEN" for p in self.positions.values()):
+                self.exit_all_positions(reason="FNO_MAX_LOSS_HIT")
+            self.locked_for_day = True
+            self.auto_trade_active = False
+            self.lock_reason = f"F&O Max Loss limit ₹{self.max_loss_inr:,.0f} reached (Loss: ₹{current_loss:,.2f}). F&O trading locked for today."
+        elif self.profit_target_inr > 0 and total_m2m >= self.profit_target_inr:
+            if any(p["status"] == "OPEN" for p in self.positions.values()):
+                self.exit_all_positions(reason="FNO_PROFIT_TARGET_HIT")
+            self.locked_for_day = True
+            self.auto_trade_active = False
+            self.lock_reason = f"F&O Daily Profit Goal +₹{self.profit_target_inr:,.0f} achieved! Gains locked."
+
+    def set_risk_limits(self, max_loss_inr: float, profit_target_inr: Optional[float] = None, auto_trade_active: Optional[bool] = None) -> Dict[str, Any]:
+        if max_loss_inr > 0:
+            self.max_loss_inr = float(max_loss_inr)
+        if profit_target_inr is not None and profit_target_inr >= 0:
+            self.profit_target_inr = float(profit_target_inr)
+        if auto_trade_active is not None:
+            self.auto_trade_active = bool(auto_trade_active) and not self.locked_for_day
+
+        # Re-evaluate lock immediately against current P&L
+        summary = self.get_summary()
+        total_m2m = summary["today_realized_pnl"] + summary["unrealized_pnl"]
+        if self.max_loss_inr > 0 and abs(min(total_m2m, 0.0)) < self.max_loss_inr:
+            if self.lock_reason and "Max Loss" in self.lock_reason:
+                self.locked_for_day = False
+                self.lock_reason = None
+        else:
+            self._update_lock_if_breached(total_m2m)
+
+        return self.get_summary()
+
+    def place_spread_order(
+        self,
+        index_name: str,
+        expiry: str,
+        strategy_name: str,
+        buy_symbol: str,
+        sell_symbol: str,
+        net_entry_premium: float,
+        stop_loss_premium: float,
+        target_premium: float,
+        lots: int = 1,
+        lot_size: int = 75,
+        source: str = "MANUAL",
+    ) -> Dict[str, Any]:
+        if self.locked_for_day:
+            raise ValueError(self.lock_reason or "F&O trading is locked for today.")
+
+        open_count = sum(1 for p in self.positions.values() if p["status"] == "OPEN")
+        if open_count >= 2:
+            raise ValueError("Maximum 2 open F&O positions allowed at once.")
+
+        qty = max(1, lots) * lot_size
+        charges = calculate_fno_option_charges(net_entry_premium, net_entry_premium, qty, legs=2)["total_charges"]
+        pos_id = f"FNO_{uuid.uuid4().hex[:8].upper()}"
+        label = f"{index_name} {buy_symbol[-7:]} / {sell_symbol[-7:]} SPREAD"
+
+        pos = {
+            "id": pos_id,
+            "symbol": label,
+            "underlying": index_name,
+            "expiry": expiry,
+            "buy_symbol": buy_symbol,
+            "sell_symbol": sell_symbol,
+            "direction": "BUY",
+            "lots": lots,
+            "lot_size": lot_size,
+            "quantity": qty,
+            "legs": 2,
+            "entry_price": round(net_entry_premium, 2),
+            "current_price": round(net_entry_premium, 2),
+            "stop_loss": round(stop_loss_premium, 2),
+            "target": round(target_premium, 2),
+            "unrealized_pnl": round(-charges, 2),
+            "unrealized_pnl_pct": round((-charges / max(1.0, net_entry_premium * qty)) * 100.0, 2),
+            "brokerage_cost": charges,
+            "slippage_cost": 0.0,
+            "status": "OPEN",
+            "segment": "FNO",
+            "strategy_name": f"{strategy_name}_{source}",
+            "exit_price": None,
+            "realized_pnl": None,
+            "exit_reason": None,
+            "opened_at": datetime.utcnow().isoformat(),
+            "closed_at": None,
+        }
+        self.positions[pos_id] = pos
+        return pos
+
+    def place_single_order(
+        self,
+        symbol: str,
+        direction: str,
+        entry_price: float,
+        stop_loss: float,
+        target: float,
+        lots: int = 1,
+        lot_size: int = 75,
+        source: str = "MANUAL",
+    ) -> Dict[str, Any]:
+        if self.locked_for_day:
+            raise ValueError(self.lock_reason or "F&O trading is locked for today.")
+
+        open_count = sum(1 for p in self.positions.values() if p["status"] == "OPEN")
+        if open_count >= 2:
+            raise ValueError("Maximum 2 open F&O positions allowed at once.")
+
+        qty = max(1, lots) * lot_size
+        charges = calculate_fno_option_charges(entry_price, entry_price, qty, legs=1)["total_charges"]
+        pos_id = f"FNO_{uuid.uuid4().hex[:8].upper()}"
+
+        pos = {
+            "id": pos_id,
+            "symbol": symbol.upper(),
+            "underlying": "BANKNIFTY" if "BANK" in symbol.upper() else "NIFTY",
+            "expiry": "",
+            "buy_symbol": symbol.upper(),
+            "sell_symbol": None,
+            "direction": direction.upper(),
+            "lots": lots,
+            "lot_size": lot_size,
+            "quantity": qty,
+            "legs": 1,
+            "entry_price": round(entry_price, 2),
+            "current_price": round(entry_price, 2),
+            "stop_loss": round(stop_loss, 2),
+            "target": round(target, 2),
+            "unrealized_pnl": round(-charges, 2),
+            "unrealized_pnl_pct": round((-charges / max(1.0, entry_price * qty)) * 100.0, 2),
+            "brokerage_cost": charges,
+            "slippage_cost": 0.0,
+            "status": "OPEN",
+            "segment": "FNO",
+            "strategy_name": f"OPTION_SINGLE_{source}",
+            "exit_price": None,
+            "realized_pnl": None,
+            "exit_reason": None,
+            "opened_at": datetime.utcnow().isoformat(),
+            "closed_at": None,
+        }
+        self.positions[pos_id] = pos
+        return pos
+
+    def close_position(self, pos_id: str, exit_price: Optional[float] = None, reason: str = "MANUAL_CLOSE") -> Dict[str, Any]:
+        pos = self.positions.get(pos_id)
+        if not pos or pos["status"] != "OPEN":
+            raise ValueError(f"F&O position {pos_id} not found or already closed.")
+
+        px = float(exit_price if exit_price is not None else pos["current_price"])
+        if pos["direction"] == "BUY":
+            gross = (px - pos["entry_price"]) * pos["quantity"]
+        else:
+            gross = (pos["entry_price"] - px) * pos["quantity"]
+
+        charges = calculate_fno_option_charges(pos["entry_price"], px, pos["quantity"], legs=pos.get("legs", 1))["total_charges"]
+        net_pnl = round(gross - charges, 2)
+
+        pos["status"] = "CLOSED"
+        pos["current_price"] = round(px, 2)
+        pos["exit_price"] = round(px, 2)
+        pos["brokerage_cost"] = charges
+        pos["realized_pnl"] = net_pnl
+        pos["unrealized_pnl"] = 0.0
+        pos["exit_reason"] = reason
+        pos["closed_at"] = datetime.utcnow().isoformat()
+        self.history.insert(0, dict(pos))
+        del self.positions[pos_id]
+        return pos
+
+    def exit_all_positions(self, reason: str = "MANUAL_EXIT_ALL") -> List[Dict[str, Any]]:
+        closed = []
+        for pos_id in list(self.positions.keys()):
+            try:
+                closed.append(self.close_position(pos_id, reason=reason))
+            except Exception:
+                pass
+        return closed
+
+    def monitor_positions(self) -> None:
+        """Checks 15:10 IST auto-exit, SL/Target, and custom rupee Max Loss auto-lock."""
+        now_ist = datetime.now(IST)
+        if (now_ist.hour > 15 or (now_ist.hour == 15 and now_ist.minute >= 10)) and self.positions:
+            self.exit_all_positions(reason="INTRADAY_310PM_EXIT")
+
+        for pos_id, pos in list(self.positions.items()):
+            ltp = pos["current_price"]
+            if pos["direction"] == "BUY":
+                if pos["stop_loss"] > 0 and ltp <= pos["stop_loss"]:
+                    self.close_position(pos_id, exit_price=pos["stop_loss"], reason="STOP_LOSS_HIT")
+                    continue
+                if pos["target"] > 0 and ltp >= pos["target"]:
+                    self.close_position(pos_id, exit_price=pos["target"], reason="TARGET_HIT")
+                    continue
+            else:
+                if pos["stop_loss"] > 0 and ltp >= pos["stop_loss"]:
+                    self.close_position(pos_id, exit_price=pos["stop_loss"], reason="STOP_LOSS_HIT")
+                    continue
+                if pos["target"] > 0 and ltp <= pos["target"]:
+                    self.close_position(pos_id, exit_price=pos["target"], reason="TARGET_HIT")
+                    continue
+
+        realized = sum(float(h.get("realized_pnl") or 0.0) for h in self.history)
+        unrealized = sum(float(p.get("unrealized_pnl") or 0.0) for p in self.positions.values())
+        self._update_lock_if_breached(realized + unrealized)
+
+    def get_summary(self) -> Dict[str, Any]:
+        open_list = list(self.positions.values())
+        realized = round(sum(float(h.get("realized_pnl") or 0.0) for h in self.history), 2)
+        unrealized = round(sum(float(p.get("unrealized_pnl") or 0.0) for p in open_list), 2)
+        wins = sum(1 for h in self.history if float(h.get("realized_pnl") or 0.0) > 0)
+        losses = sum(1 for h in self.history if float(h.get("realized_pnl") or 0.0) <= 0)
+        total = len(self.history)
+
+        return {
+            "open_positions": open_list,
+            "closed_trades": self.history,
+            "today_realized_pnl": realized,
+            "unrealized_pnl": unrealized,
+            "total_m2m": round(realized + unrealized, 2),
+            "total_trades": total,
+            "winning_trades": wins,
+            "losing_trades": losses,
+            "win_rate": round((wins / total) * 100.0, 2) if total > 0 else 0.0,
+            "max_loss_inr": self.max_loss_inr,
+            "profit_target_inr": self.profit_target_inr,
+            "locked_for_day": self.locked_for_day,
+            "lock_reason": self.lock_reason,
+            "auto_trade_active": self.auto_trade_active,
+            "last_auto_message": self.last_auto_message,
+        }
+
+    def trigger_auto_trade(self, index_name: str = "NIFTY", max_loss_inr: Optional[float] = None, profit_target_inr: Optional[float] = None) -> Dict[str, Any]:
+        if max_loss_inr and max_loss_inr > 0:
+            self.max_loss_inr = float(max_loss_inr)
+        if profit_target_inr and profit_target_inr > 0:
+            self.profit_target_inr = float(profit_target_inr)
+
+        self.monitor_positions()
+        if self.locked_for_day:
+            self.last_auto_message = self.lock_reason or "F&O trading locked for today."
+            return {"status": "LOCKED", "message": self.last_auto_message, "executed_count": 0, "summary": self.get_summary()}
+
+        total_today = len(self.positions) + len(self.history)
+        if total_today >= self.max_trades_per_day:
+            self.last_auto_message = f"Max {self.max_trades_per_day} F&O trades/day reached. Waiting for tomorrow."
+            return {"status": "MAX_TRADES_REACHED", "message": self.last_auto_message, "executed_count": 0, "summary": self.get_summary()}
+
+        signal = self.get_ai_spread_signal(index_name)
+        if not signal["actionable"]:
+            self.last_auto_message = f"No clean {index_name} spread setup right now (Trend: {signal['trend']}, Score: {signal['setup_score']}/100)."
+            return {"status": "NO_SETUP", "message": self.last_auto_message, "executed_count": 0, "signal": signal, "summary": self.get_summary()}
+
+        pos = self.place_spread_order(
+            index_name=signal["index"],
+            expiry=signal["expiry"],
+            strategy_name=signal["strategy_name"],
+            buy_symbol=signal["buy_leg"]["symbol"],
+            sell_symbol=signal["sell_leg"]["symbol"],
+            net_entry_premium=signal["net_entry_premium"],
+            stop_loss_premium=signal["stop_loss_premium"],
+            target_premium=signal["target_premium"],
+            lots=1,
+            lot_size=signal["lot_size"],
+            source="AIAUTO",
+        )
+        self.last_auto_message = f"Entered {pos['symbol']} (1 Lot) @ ₹{pos['entry_price']} | SL ₹{pos['stop_loss']} | Tgt ₹{pos['target']}"
+        return {"status": "EXECUTED", "message": self.last_auto_message, "executed_count": 1, "position": pos, "summary": self.get_summary()}
+
+
+fno_engine = FnoEngine()
