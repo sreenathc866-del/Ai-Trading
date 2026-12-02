@@ -681,7 +681,8 @@ export const FnoWorkspace: React.FC<FnoWorkspaceProps> = ({
             No F&O option orders yet today. Take an AI Debit Spread or select any strike from the Option Chain above.
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <>
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-[#232936] text-gray-400 text-[11px] uppercase">
@@ -755,6 +756,55 @@ export const FnoWorkspace: React.FC<FnoWorkspaceProps> = ({
               </tbody>
             </table>
           </div>
+
+          {/* Mobile F&O Orders Cards */}
+          <div className="block md:hidden space-y-3">
+            {displayOrders.map((pos) => {
+              const isOpen = pos.status === 'OPEN';
+              const pnl = isOpen ? pos.unrealized_pnl : (pos.realized_pnl || 0);
+              const isProfit = pnl >= 0;
+              return (
+                <div
+                  key={pos.id}
+                  onClick={() => onOpenIndexChart(pos.underlying === 'BANKNIFTY' ? 'BANKNIFTY' : 'NIFTY 50')}
+                  className="p-3.5 rounded-lg bg-[#0E121A] border border-[#232936] space-y-2 text-xs cursor-pointer"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-white">{pos.symbol}</span>
+                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${isOpen ? 'bg-emerald-500/15 text-emerald-400' : 'bg-gray-800 text-gray-400'}`}>
+                      {isOpen ? 'OPEN' : 'CLOSED'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-[11px] pt-1 border-t border-[#1E2430]">
+                    <div><span className="text-gray-500">Entry:</span> <span className="font-mono text-gray-200">₹{pos.entry_price.toFixed(2)}</span></div>
+                    <div><span className="text-gray-500">LTP/Exit:</span> <span className="font-mono font-bold text-white">₹{(pos.exit_price || pos.current_price).toFixed(2)}</span></div>
+                    <div><span className="text-gray-500">SL:</span> <span className="font-mono text-rose-400">₹{pos.stop_loss.toFixed(2)}</span></div>
+                    <div><span className="text-gray-500">Target:</span> <span className="font-mono text-emerald-400">₹{pos.target.toFixed(2)}</span></div>
+                  </div>
+                  <div className="flex items-center justify-between pt-2 border-t border-[#1E2430]">
+                    <span className={`font-mono font-bold text-sm ${isProfit ? 'text-emerald-400' : 'text-rose-400'}`}>
+                      {isProfit ? '+' : ''}₹{pnl.toFixed(2)}
+                    </span>
+                    {isOpen ? (
+                      <button
+                        onClick={async (e) => {
+                          e.stopPropagation();
+                          await api.closeFnoPosition(pos.id, pos.current_price);
+                          await onRefreshFnoSummary();
+                        }}
+                        className="px-3 py-1 rounded bg-rose-600 text-white font-bold text-xs"
+                      >
+                        Exit Trade
+                      </button>
+                    ) : (
+                      <span className="text-[11px] text-gray-500 font-mono">{pos.exit_reason || 'Settled'}</span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          </>
         )}
       </div>
     </div>

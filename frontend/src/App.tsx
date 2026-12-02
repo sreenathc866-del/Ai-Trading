@@ -747,7 +747,7 @@ export const App: React.FC = () => {
             <button
               onClick={() => {
                 setMarketSegment("STOCKS");
-                if (activeTab === "chart") setActiveTab("dashboard");
+                setActiveTab("dashboard");
               }}
               className={`px-2.5 sm:px-3 py-1 rounded-lg text-xs font-bold transition ${
                 marketSegment === "STOCKS"
@@ -760,7 +760,7 @@ export const App: React.FC = () => {
             <button
               onClick={() => {
                 setMarketSegment("FNO");
-                if (activeTab === "chart") setActiveTab("dashboard");
+                setActiveTab("dashboard");
               }}
               className={`px-2.5 sm:px-3 py-1 rounded-lg text-xs font-bold transition ${
                 marketSegment === "FNO"
@@ -988,8 +988,8 @@ export const App: React.FC = () => {
 
         {/* Content Area */}
         <main ref={mainScrollRef} className="flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-6 space-y-4 sm:space-y-6 w-full max-w-full min-w-0">
-          {/* F&O (OPTIONS) WORKSPACE WHEN F&O SEGMENT IS SELECTED */}
-          {marketSegment === "FNO" && activeTab !== "chart" ? (
+          {/* F&O (OPTIONS) WORKSPACE WHEN F&O SEGMENT IS SELECTED ON DASHBOARD */}
+          {marketSegment === "FNO" && activeTab === "dashboard" ? (
             <FnoWorkspace
               fnoSummary={fnoSummary}
               onRefreshFnoSummary={refreshFnoSummary}
@@ -1431,6 +1431,74 @@ export const App: React.FC = () => {
           {/* TAB 6: BACKTEST & TRADE HISTORY */}
           {activeTab === "history" && (
             <div className="space-y-6">
+              {/* Today's Closed Trade History (Stocks + F&O) */}
+              <div className="bg-[#151922] border border-[#232936] rounded-xl p-4 sm:p-5 space-y-3">
+                <div className="flex items-center justify-between border-b border-[#232936] pb-3">
+                  <div>
+                    <h2 className="text-sm font-bold text-white">TODAY'S CLOSED TRADE HISTORY</h2>
+                    <p className="text-xs text-gray-400">
+                      Settled Stocks ({closedTrades.length}) &amp; F&amp;O ({fnoSummary?.closed_trades?.length || 0}) trades
+                    </p>
+                  </div>
+                </div>
+                {closedTrades.length === 0 && (fnoSummary?.closed_trades?.length || 0) === 0 ? (
+                  <p className="text-xs text-gray-500 py-6 text-center">No closed trades recorded yet today.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {[
+                      ...closedTrades.map((t) => ({
+                        id: t.id,
+                        segment: t.segment || "EQUITY",
+                        symbol: t.symbol,
+                        direction: t.direction,
+                        qty: t.quantity,
+                        entry: t.entry_price,
+                        exit: t.exit_price || t.current_price,
+                        pnl: t.realized_pnl || 0,
+                        reason: t.exit_reason || "CLOSED",
+                        onClick: () => handleOpenTradeChart(t),
+                      })),
+                      ...(fnoSummary?.closed_trades || []).map((t) => ({
+                        id: t.id,
+                        segment: "FNO",
+                        symbol: t.symbol,
+                        direction: t.direction,
+                        qty: t.quantity,
+                        entry: t.entry_price,
+                        exit: t.exit_price || t.current_price,
+                        pnl: t.realized_pnl || 0,
+                        reason: t.exit_reason || "CLOSED",
+                        onClick: () => {
+                          setSelectedSymbol(t.underlying === "BANKNIFTY" ? "BANKNIFTY" : "NIFTY 50");
+                          setSelectedTradeSetup(null);
+                          setActiveTab("chart");
+                        },
+                      })),
+                    ].map((row) => (
+                      <div
+                        key={row.id}
+                        onClick={row.onClick}
+                        className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg bg-[#0E121A] border border-[#232936] hover:border-blue-500/40 cursor-pointer text-xs transition"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${row.segment === "FNO" ? "bg-purple-500/15 text-purple-300" : "bg-blue-500/15 text-blue-300"}`}>
+                            {row.segment}
+                          </span>
+                          <span className="font-bold text-white">{row.symbol}</span>
+                          <span className="text-gray-400">({row.qty} Qty)</span>
+                        </div>
+                        <div className="flex items-center gap-3 font-mono">
+                          <span className="text-gray-400">₹{row.entry.toFixed(2)} &rarr; ₹{row.exit.toFixed(2)}</span>
+                          <span className={`font-bold ${row.pnl >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                            {row.pnl >= 0 ? "+" : ""}₹{row.pnl.toFixed(2)}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               {/* Historical Backtest Module */}
               <BacktestView
                 symbol={selectedSymbol}

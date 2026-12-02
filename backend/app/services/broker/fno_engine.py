@@ -534,8 +534,64 @@ class FnoEngine:
                 pass
         return closed
 
+    def _refresh_open_position_prices(self) -> None:
+        """Fetches live Angel One LTP for all open F&O positions & updates M2M P&L."""
+        if not self.positions or not angel_live_broker.is_connected() or not angel_live_broker.smart_api:
+            return
+        master = self._ensure_instruments()
+        sym_to_token: Dict[str, str] = {}
+        for lst in master.values():
+            for item in lst:
+                sym_to_token[str(item.get("symbol", "")).upper()] = str(item.get("token", ""))
+
+        tokens = []
+        for pos in self.positions.values():
+            b_tok = sym_to_token.get(str(pos.get("buy_symbol", "")).upper())
+            s_tok = sym_to_token.get(str(pos.get("sell_symbol") or "").upper())
+            if b_tok:
+                tokens.append(b_tok)
+            if s_tok:
+                tokens.append(s_tok)
+
+        if not tokens:
+            return
+
+        ltp_by_sym: Dict[str, float] = {}
+        try:
+            resp = angel_live_broker.smart_api.getMarketData("LTP", {"NFO": list(set(tokens))[:30]})
+            if isinstance(resp, dict) and resp.get("status"):
+                for item in resp.get("data", {}).get("fetched", []):
+                    tsym = str(item.get("tradingSymbol", "")).upper()
+                    ltp = float(item.get("ltp") or 0.0)
+                    if tsym and ltp > 0:
+                        ltp_by_sym[tsym] = ltp
+        except Exception as e:
+            logger.debug(f"Live F&O LTP refresh skipped: {e}")
+            return
+
+        for pos in self.positions.values():
+            b_sym = str(pos.get("buy_symbol", "")).upper()
+            s_sym = str(pos.get("sell_symbol") or "").upper()
+            if pos.get("legs", 1) == 2 and b_sym in ltp_by_sym and s_sym in ltp_by_sym:
+                live_px = round(max(0.05, ltp_by_sym[b_sym] - ltp_by_sym[s_sym]), 2)
+            elif b_sym in ltp_by_sym:
+                live_px = round(ltp_by_sym[b_sym], 2)
+            else:
+                continue
+
+            pos["current_price"] = live_px
+            if pos["direction"] == "BUY":
+                gross = (live_px - pos["entry_price"]) * pos["quantity"]
+            else:
+                gross = (pos["entry_price"] - live_px) * pos["quantity"]
+            net_pnl = round(gross - float(pos.get("brokerage_cost") or 0.0), 2)
+            pos["unrealized_pnl"] = net_pnl
+            denom = max(1.0, pos["entry_price"] * pos["quantity"])
+            pos["unrealized_pnl_pct"] = round((net_pnl / denom) * 100.0, 2)
+
     def monitor_positions(self) -> None:
-        """Checks 15:10 IST auto-exit, SL/Target, and custom rupee Max Loss auto-lock."""
+        """Updates live LTP, checks 15:10 IST auto-exit, SL/Target, and custom rupee Max Loss auto-lock."""
+        self._refresh_open_position_prices()
         now_ist = datetime.now(IST)
         if (now_ist.hour > 15 or (now_ist.hour == 15 and now_ist.minute >= 10)) and self.positions:
             self.exit_all_positions(reason="INTRADAY_310PM_EXIT")
