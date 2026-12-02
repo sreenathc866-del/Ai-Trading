@@ -15,7 +15,8 @@ import {
   Target,
 } from 'lucide-react';
 import { api } from '../../services/api';
-import type { AISpreadSignal, FnoPosition, FnoSummary, OptionChainResponse } from '../../types';
+import { LightweightCandleChart } from '../charts/LightweightCandleChart';
+import type { AISpreadSignal, Candle, FnoPosition, FnoSummary, OptionChainResponse } from '../../types';
 
 interface FnoWorkspaceProps {
   fnoSummary: FnoSummary | null;
@@ -32,6 +33,9 @@ export const FnoWorkspace: React.FC<FnoWorkspaceProps> = ({
   const [selectedExpiry, setSelectedExpiry] = useState<string>('');
   const [chain, setChain] = useState<OptionChainResponse | null>(null);
   const [aiSpread, setAiSpread] = useState<AISpreadSignal | null>(null);
+  const [indexCandles, setIndexCandles] = useState<Candle[]>([]);
+  const [chartTimeframe, setChartTimeframe] = useState<string>('FIFTEEN_MINUTE');
+  const [isLoadingCandles, setIsLoadingCandles] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState(false);
 
   // User-typed custom Max Loss & Profit Goal in Rupees
@@ -80,6 +84,23 @@ export const FnoWorkspace: React.FC<FnoWorkspaceProps> = ({
   useEffect(() => {
     loadFnoMarketData(selectedIndex, selectedExpiry || undefined);
   }, [selectedIndex, selectedExpiry]);
+
+  useEffect(() => {
+    let active = true;
+    setIsLoadingCandles(true);
+    const symbolKey = selectedIndex === 'NIFTY' ? 'NIFTY 50' : 'BANKNIFTY';
+    api.getCandles(symbolKey, chartTimeframe)
+      .then((data) => {
+        if (active && Array.isArray(data) && data.length > 0) {
+          setIndexCandles(data);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setIsLoadingCandles(false);
+      });
+    return () => { active = false; };
+  }, [selectedIndex, chartTimeframe]);
 
   // Sync user-typed Max Loss immediately when changed or blurred
   const applyRiskLimits = async (nextAutoState?: boolean) => {
@@ -343,7 +364,16 @@ export const FnoWorkspace: React.FC<FnoWorkspaceProps> = ({
         )}
       </div>
 
-      {/* 2. INDEX SELECTOR + AI DEBIT SPREAD SETUP CARD */}
+      {/* 2. EMBEDDED LIVE INDEX CHART (INCLUDES YESTERDAY'S & TODAY'S CANDLES) */}
+      <LightweightCandleChart
+        symbol={selectedIndex === 'NIFTY' ? 'NIFTY 50' : 'BANKNIFTY'}
+        candles={indexCandles}
+        timeframe={chartTimeframe}
+        onTimeframeChange={(tf) => setChartTimeframe(tf)}
+        isLoading={isLoadingCandles}
+      />
+
+      {/* 3. INDEX SELECTOR + AI DEBIT SPREAD SETUP CARD */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <div className="lg:col-span-2 bg-[#151922] border border-[#232936] rounded-xl p-4 space-y-4">
           {/* Index & Expiry Bar (Groww Style) */}
@@ -415,7 +445,23 @@ export const FnoWorkspace: React.FC<FnoWorkspaceProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1D222D]">
-                {(chain?.rows || []).map((row) => (
+                {(!chain || chain.rows.length === 0) ? (
+                  <tr>
+                    <td colSpan={7} className="py-10 text-center text-xs text-gray-400">
+                      {isLoading ? (
+                        <span className="text-blue-400 animate-pulse">Loading live Angel One Option Chain...</span>
+                      ) : (
+                        <button
+                          onClick={() => loadFnoMarketData(selectedIndex, selectedExpiry || undefined)}
+                          className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold"
+                        >
+                          Reload Option Chain
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ) : (
+                  chain.rows.map((row) => (
                   <tr key={row.strike} className={row.is_atm ? 'bg-blue-600/15' : 'hover:bg-gray-800/30'}>
                     <td className="py-2 px-2 font-mono text-[11px] text-gray-400">
                       {(row.ce.oi / 100000).toFixed(1)}L
@@ -465,7 +511,8 @@ export const FnoWorkspace: React.FC<FnoWorkspaceProps> = ({
                       {(row.pe.oi / 100000).toFixed(1)}L
                     </td>
                   </tr>
-                ))}
+                ))
+                )}
               </tbody>
             </table>
           </div>
