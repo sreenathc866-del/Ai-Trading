@@ -48,6 +48,7 @@ class FnoEngine:
         self.last_auto_message: str = ""
         # Execution Mode: "LIVE" (real Angel One NFO orders) or "PAPER" (simulated with live quotes)
         self.execution_mode: str = "LIVE"
+        self._last_live_order_attempt_ts: float = 0.0
 
     def _lookup_nfo_token(self, symbol: str) -> str:
         target = symbol.upper().strip()
@@ -834,10 +835,65 @@ class FnoEngine:
             self.last_auto_message = f"Max {self.max_trades_per_day} F&O trades/day reached. Waiting for tomorrow."
             return {"status": "MAX_TRADES_REACHED", "message": self.last_auto_message, "executed_count": 0, "summary": self.get_summary()}
 
+        if (time.time() - self._last_live_order_attempt_ts) < 20.0:
+            self.last_auto_message = "Cooldown active (20s) to prevent duplicate Angel One orders."
+            return {"status": "COOLDOWN", "message": self.last_auto_message, "executed_count": 0, "summary": self.get_summary()}
+
         signal = self.get_ai_spread_signal(index_name)
         if not signal["actionable"]:
-            self.last_auto_message = f"No clean {index_name} spread setup right now (Trend: {signal['trend']}, Score: {signal['setup_score']}/100)."
+            self.last_auto_message = f"No clean {index_name} setup right now (Trend: {signal['trend']}, Score: {signal['setup_score']}/100)."
             return {"status": "NO_SETUP", "message": self.last_auto_message, "executed_count": 0, "signal": signal, "summary": self.get_summary()}
+
+        is_live_exec = self._effective_execution_mode() == "LIVE"
+        available_cash = 0.0
+        if is_live_exec:
+            try:
+                funds = angel_live_broker.get_funds()
+                available_cash = float(funds.get("available_cash") or funds.get("net_balance") or 0.0)
+            except Exception:
+                available_cash = 0.0
+
+        self._last_live_order_attempt_ts = time.time()
+
+        # Angel One requires ~₹46k+ margin for 2-leg spread SELL leg; if Demat < ₹50k, auto-trade affordable 1-Leg Option Buy
+        if is_live_exec and available_cash < 50000.0:
+            chain = self.get_option_chain(signal["index"], signal["expiry"])
+            lot_size = int(signal["lot_size"])
+            opt_type = signal["buy_leg"]["option_type"]  # "CE" or "PE"
+            max_premium = max(30.0, (available_cash * 0.80) / lot_size)
+
+            # Pick closest strike to ATM whose 1-lot cost fits inside available Demat cash
+            candidates = []
+            for row in chain["rows"]:
+                leg = row["ce"] if opt_type == "CE" else row["pe"]
+                ltp = float(leg["ltp"])
+                if 25.0 <= ltp <= max_premium:
+                    candidates.append((abs(row["strike"] - chain["atm_strike"]), leg, row["strike"]))
+            candidates.sort(key=lambda x: x[0])
+
+            if not candidates:
+                self.last_auto_message = f"No {signal['index']} {opt_type} option fits ₹{available_cash:,.0f} Demat cash (1 Lot={lot_size})."
+                return {"status": "INSUFFICIENT_FUNDS", "message": self.last_auto_message, "executed_count": 0, "summary": self.get_summary()}
+
+            _, chosen_leg, _ = candidates[0]
+            entry_px = float(chosen_leg["ltp"])
+            sl_pts = round(max(6.0, min(entry_px * 0.18, 550.0 / lot_size)), 2)
+            tgt_pts = round(max(sl_pts * 2.0, 1250.0 / lot_size), 2)
+            sl_px = round(max(1.0, entry_px - sl_pts), 2)
+            tgt_px = round(entry_px + tgt_pts, 2)
+
+            pos = self.place_single_order(
+                symbol=chosen_leg["symbol"],
+                direction="BUY",
+                entry_price=entry_px,
+                stop_loss=sl_px,
+                target=tgt_px,
+                lots=1,
+                lot_size=lot_size,
+                source="AIAUTO",
+            )
+            self.last_auto_message = f"LIVE Option Buy: {pos['symbol']} (1 Lot={lot_size}) @ ₹{pos['entry_price']} | SL ₹{pos['stop_loss']} | Tgt ₹{pos['target']}"
+            return {"status": "EXECUTED", "message": self.last_auto_message, "executed_count": 1, "position": pos, "summary": self.get_summary()}
 
         pos = self.place_spread_order(
             index_name=signal["index"],
