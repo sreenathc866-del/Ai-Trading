@@ -351,7 +351,7 @@ export const api = {
     return fetchJson<FnoSummary>(`${BASE_URL}/fno/summary`);
   },
 
-  async setFnoRiskLimit(params: { max_loss_inr: number; profit_target_inr?: number; auto_trade_active?: boolean }): Promise<FnoSummary> {
+  async setFnoRiskLimit(params: { max_loss_inr: number; profit_target_inr?: number; auto_trade_active?: boolean; execution_mode?: "LIVE" | "PAPER" }): Promise<FnoSummary> {
     return fetchJson<FnoSummary>(`${BASE_URL}/fno/risk-limit`, {
       method: "POST",
       body: JSON.stringify(params)

@@ -10,6 +10,7 @@ class FnoRiskLimitRequest(BaseModel):
     max_loss_inr: float
     profit_target_inr: Optional[float] = None
     auto_trade_active: Optional[bool] = None
+    execution_mode: Optional[str] = None
 
 
 class FnoSpreadOrderRequest(BaseModel):
@@ -69,6 +70,7 @@ async def set_fno_risk_limit(req: FnoRiskLimitRequest):
         max_loss_inr=req.max_loss_inr,
         profit_target_inr=req.profit_target_inr,
         auto_trade_active=req.auto_trade_active,
+        execution_mode=req.execution_mode,
     )
 
 

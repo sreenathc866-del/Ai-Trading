@@ -15,6 +15,7 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    import asyncio
     logger.info(f"Starting {settings.PROJECT_NAME} v{settings.VERSION} [{settings.ENVIRONMENT}]")
     
     # Auto-initialize Angel One session on startup if credentials exist in Environment
@@ -31,8 +32,25 @@ async def lifespan(app: FastAPI):
             logger.info(f"Startup Angel One session initialization: {msg}")
         except Exception as e:
             logger.warning(f"Startup Angel One session check: {e}")
-            
+
+    async def _background_position_monitor():
+        from app.services.broker.fno_engine import fno_engine
+        from app.services.broker.angel_live import angel_live_broker
+        while True:
+            try:
+                await asyncio.sleep(5)
+                if fno_engine.positions:
+                    await asyncio.to_thread(fno_engine.monitor_positions)
+                if angel_live_broker.is_connected():
+                    await asyncio.to_thread(angel_live_broker.monitor_and_manage_live_positions)
+            except asyncio.CancelledError:
+                break
+            except Exception as exc:
+                logger.debug(f"Background monitor tick error: {exc}")
+
+    monitor_task = asyncio.create_task(_background_position_monitor())
     yield
+    monitor_task.cancel()
     logger.info("Shutting down trading backend services...")
 
 app = FastAPI(

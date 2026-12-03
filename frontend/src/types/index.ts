@@ -413,4 +413,5 @@ export interface FnoSummary {
   lock_reason?: string | null;
   auto_trade_active: boolean;
   last_auto_message: string;
+  execution_mode?: "LIVE" | "PAPER";
 }

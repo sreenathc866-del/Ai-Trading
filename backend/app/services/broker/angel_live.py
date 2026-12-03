@@ -287,15 +287,20 @@ class AngelOneLiveBroker(BaseBroker):
 
         if self._connected and self.smart_api:
             try:
-                # Ensure valid NSE equity symbol and token mapping
+                # Ensure valid symbol and token mapping for NSE Equity vs NFO Options/Futures
                 clean_sym = req.symbol.upper().strip()
-                base_sym = clean_sym[:-3] if clean_sym.endswith("-EQ") else clean_sym
-                meta = NSE_STOCKS_REGISTRY.get(base_sym)
-                resolved_symbol = req.symbol if req.symbol.endswith("-EQ") else (meta["symbol"] if meta else f"{base_sym}-EQ")
-                resolved_token = str(req.token) if (req.token and str(req.token) != "0") else (str(meta["token"]) if meta else "")
+                exch_upper = req.exchange.upper().strip()
+                if exch_upper == "NFO":
+                    resolved_symbol = clean_sym
+                    resolved_token = str(req.token or "")
+                else:
+                    base_sym = clean_sym[:-3] if clean_sym.endswith("-EQ") else clean_sym
+                    meta = NSE_STOCKS_REGISTRY.get(base_sym)
+                    resolved_symbol = req.symbol if req.symbol.endswith("-EQ") else (meta["symbol"] if meta else f"{base_sym}-EQ")
+                    resolved_token = str(req.token) if (req.token and str(req.token) != "0") else (str(meta["token"]) if meta else "")
 
                 if not resolved_token:
-                    raise ValueError(f"Missing NSE symbol token for {req.symbol}.")
+                    raise ValueError(f"Missing {exch_upper} symbol token for {req.symbol}.")
 
                 raw_tag = (req.strategy_tag or "AIAUTO").replace("_", "")[:20]
                 order_params = {

@@ -46,6 +46,22 @@ class FnoEngine:
         self.auto_trade_active: bool = False
         self.max_trades_per_day: int = 2
         self.last_auto_message: str = ""
+        # Execution Mode: "LIVE" (real Angel One NFO orders) or "PAPER" (simulated with live quotes)
+        self.execution_mode: str = "LIVE"
+
+    def _lookup_nfo_token(self, symbol: str) -> str:
+        target = symbol.upper().strip()
+        master = self._ensure_instruments()
+        for lst in master.values():
+            for item in lst:
+                if str(item.get("symbol", "")).upper() == target:
+                    return str(item.get("token", ""))
+        return ""
+
+    def _effective_execution_mode(self) -> str:
+        if self.execution_mode == "LIVE" and angel_live_broker.is_connected():
+            return "LIVE"
+        return "PAPER"
 
     # ------------------------------------------------------------------
     # 1. NFO Scrip Master Loading & Expiry Helpers
@@ -368,11 +384,19 @@ class FnoEngine:
             self.auto_trade_active = False
             self.lock_reason = f"F&O Daily Profit Goal +₹{self.profit_target_inr:,.0f} achieved! Gains locked."
 
-    def set_risk_limits(self, max_loss_inr: float, profit_target_inr: Optional[float] = None, auto_trade_active: Optional[bool] = None) -> Dict[str, Any]:
+    def set_risk_limits(
+        self,
+        max_loss_inr: float,
+        profit_target_inr: Optional[float] = None,
+        auto_trade_active: Optional[bool] = None,
+        execution_mode: Optional[str] = None,
+    ) -> Dict[str, Any]:
         if max_loss_inr > 0:
             self.max_loss_inr = float(max_loss_inr)
         if profit_target_inr is not None and profit_target_inr >= 0:
             self.profit_target_inr = float(profit_target_inr)
+        if execution_mode and execution_mode.upper() in ("LIVE", "PAPER"):
+            self.execution_mode = execution_mode.upper()
         if auto_trade_active is not None:
             self.auto_trade_active = bool(auto_trade_active) and not self.locked_for_day
 
@@ -410,8 +434,78 @@ class FnoEngine:
             raise ValueError("Maximum 2 open F&O positions allowed at once.")
 
         qty = max(1, lots) * lot_size
-        charges = calculate_fno_option_charges(net_entry_premium, net_entry_premium, qty, legs=2)["total_charges"]
-        pos_id = f"FNO_{uuid.uuid4().hex[:8].upper()}"
+        is_live_exec = self._effective_execution_mode() == "LIVE"
+        buy_token = self._lookup_nfo_token(buy_symbol)
+        sell_token = self._lookup_nfo_token(sell_symbol)
+        actual_entry = net_entry_premium
+        actual_sl = stop_loss_premium
+        actual_tgt = target_premium
+
+        if is_live_exec:
+            from app.schemas.broker import LiveOrderRequest
+            if not buy_token or not sell_token:
+                raise ValueError(f"Missing NFO token for {buy_symbol} or {sell_symbol}. Refresh Option Chain.")
+
+            # 1. Place BUY leg first (hedge protection)
+            buy_res = angel_live_broker.place_order(LiveOrderRequest(
+                symbol=buy_symbol,
+                token=buy_token,
+                exchange="NFO",
+                transaction_type="BUY",
+                order_type="MARKET",
+                product_type="INTRADAY",
+                price=net_entry_premium,
+                quantity=qty,
+                strategy_tag="FNOSPREAD",
+            ))
+            time.sleep(0.8)
+            buy_chk = angel_live_broker.get_order_status(buy_res.order_id)
+            if buy_chk.get("is_rejected"):
+                raise ValueError(f"Angel One RMS rejected BUY {buy_symbol}: {buy_chk.get('text') or 'Insufficient margin'}")
+            buy_fill = float(buy_chk.get("average_price") or 0.0)
+
+            # 2. Place SELL leg second
+            sell_res = angel_live_broker.place_order(LiveOrderRequest(
+                symbol=sell_symbol,
+                token=sell_token,
+                exchange="NFO",
+                transaction_type="SELL",
+                order_type="MARKET",
+                product_type="INTRADAY",
+                price=0.0,
+                quantity=qty,
+                strategy_tag="FNOSPREAD",
+            ))
+            time.sleep(0.8)
+            sell_chk = angel_live_broker.get_order_status(sell_res.order_id)
+            if sell_chk.get("is_rejected"):
+                # Roll back BUY leg immediately so no unintended naked position remains
+                try:
+                    angel_live_broker.place_order(LiveOrderRequest(
+                        symbol=buy_symbol,
+                        token=buy_token,
+                        exchange="NFO",
+                        transaction_type="SELL",
+                        order_type="MARKET",
+                        product_type="INTRADAY",
+                        price=0.0,
+                        quantity=qty,
+                        strategy_tag="FNOROLLBACK",
+                    ))
+                except Exception:
+                    pass
+                raise ValueError(f"Angel One RMS rejected SELL {sell_symbol} (BUY leg rolled back): {sell_chk.get('text') or 'Insufficient margin'}")
+
+            sell_fill = float(sell_chk.get("average_price") or 0.0)
+            if buy_fill > 0 and sell_fill > 0:
+                actual_entry = round(max(1.0, buy_fill - sell_fill), 2)
+                sl_diff = max(4.0, net_entry_premium - stop_loss_premium)
+                tgt_diff = max(8.0, target_premium - net_entry_premium)
+                actual_sl = round(max(1.0, actual_entry - sl_diff), 2)
+                actual_tgt = round(actual_entry + tgt_diff, 2)
+
+        charges = calculate_fno_option_charges(actual_entry, actual_entry, qty, legs=2)["total_charges"]
+        pos_id = f"{'LIVEFNO' if is_live_exec else 'FNO'}_{uuid.uuid4().hex[:8].upper()}"
         label = f"{index_name} {buy_symbol[-7:]} / {sell_symbol[-7:]} SPREAD"
 
         pos = {
@@ -421,22 +515,25 @@ class FnoEngine:
             "expiry": expiry,
             "buy_symbol": buy_symbol,
             "sell_symbol": sell_symbol,
+            "buy_token": buy_token,
+            "sell_token": sell_token,
+            "is_live": is_live_exec,
             "direction": "BUY",
             "lots": lots,
             "lot_size": lot_size,
             "quantity": qty,
             "legs": 2,
-            "entry_price": round(net_entry_premium, 2),
-            "current_price": round(net_entry_premium, 2),
-            "stop_loss": round(stop_loss_premium, 2),
-            "target": round(target_premium, 2),
+            "entry_price": round(actual_entry, 2),
+            "current_price": round(actual_entry, 2),
+            "stop_loss": round(actual_sl, 2),
+            "target": round(actual_tgt, 2),
             "unrealized_pnl": round(-charges, 2),
-            "unrealized_pnl_pct": round((-charges / max(1.0, net_entry_premium * qty)) * 100.0, 2),
+            "unrealized_pnl_pct": round((-charges / max(1.0, actual_entry * qty)) * 100.0, 2),
             "brokerage_cost": charges,
             "slippage_cost": 0.0,
             "status": "OPEN",
             "segment": "FNO",
-            "strategy_name": f"{strategy_name}_{source}",
+            "strategy_name": f"{strategy_name}_{'LIVE' if is_live_exec else 'PAPER'}_{source}",
             "exit_price": None,
             "realized_pnl": None,
             "exit_reason": None,
@@ -465,8 +562,35 @@ class FnoEngine:
             raise ValueError("Maximum 2 open F&O positions allowed at once.")
 
         qty = max(1, lots) * lot_size
-        charges = calculate_fno_option_charges(entry_price, entry_price, qty, legs=1)["total_charges"]
-        pos_id = f"FNO_{uuid.uuid4().hex[:8].upper()}"
+        is_live_exec = self._effective_execution_mode() == "LIVE"
+        opt_token = self._lookup_nfo_token(symbol)
+        actual_entry = entry_price
+
+        if is_live_exec:
+            from app.schemas.broker import LiveOrderRequest
+            if not opt_token:
+                raise ValueError(f"Missing NFO token for {symbol}. Refresh Option Chain.")
+            res = angel_live_broker.place_order(LiveOrderRequest(
+                symbol=symbol.upper(),
+                token=opt_token,
+                exchange="NFO",
+                transaction_type=direction.upper(),
+                order_type="MARKET",
+                product_type="INTRADAY",
+                price=entry_price,
+                quantity=qty,
+                strategy_tag="FNOSINGLE",
+            ))
+            time.sleep(0.8)
+            chk = angel_live_broker.get_order_status(res.order_id)
+            if chk.get("is_rejected"):
+                raise ValueError(f"Angel One RMS rejected {symbol}: {chk.get('text') or 'Insufficient margin'}")
+            fill = float(chk.get("average_price") or 0.0)
+            if fill > 0:
+                actual_entry = round(fill, 2)
+
+        charges = calculate_fno_option_charges(actual_entry, actual_entry, qty, legs=1)["total_charges"]
+        pos_id = f"{'LIVEFNO' if is_live_exec else 'FNO'}_{uuid.uuid4().hex[:8].upper()}"
 
         pos = {
             "id": pos_id,
@@ -475,22 +599,25 @@ class FnoEngine:
             "expiry": "",
             "buy_symbol": symbol.upper(),
             "sell_symbol": None,
+            "buy_token": opt_token,
+            "sell_token": None,
+            "is_live": is_live_exec,
             "direction": direction.upper(),
             "lots": lots,
             "lot_size": lot_size,
             "quantity": qty,
             "legs": 1,
-            "entry_price": round(entry_price, 2),
-            "current_price": round(entry_price, 2),
+            "entry_price": round(actual_entry, 2),
+            "current_price": round(actual_entry, 2),
             "stop_loss": round(stop_loss, 2),
             "target": round(target, 2),
             "unrealized_pnl": round(-charges, 2),
-            "unrealized_pnl_pct": round((-charges / max(1.0, entry_price * qty)) * 100.0, 2),
+            "unrealized_pnl_pct": round((-charges / max(1.0, actual_entry * qty)) * 100.0, 2),
             "brokerage_cost": charges,
             "slippage_cost": 0.0,
             "status": "OPEN",
             "segment": "FNO",
-            "strategy_name": f"OPTION_SINGLE_{source}",
+            "strategy_name": f"OPTION_SINGLE_{'LIVE' if is_live_exec else 'PAPER'}_{source}",
             "exit_price": None,
             "realized_pnl": None,
             "exit_reason": None,
@@ -504,6 +631,40 @@ class FnoEngine:
         pos = self.positions.get(pos_id)
         if not pos or pos["status"] != "OPEN":
             raise ValueError(f"F&O position {pos_id} not found or already closed.")
+
+        # Execute real Angel One square-off if this is a LIVE NFO position
+        if pos.get("is_live") and angel_live_broker.is_connected():
+            from app.schemas.broker import LiveOrderRequest
+            qty = int(pos["quantity"])
+            # For 2-leg spreads, buy back the SELL leg FIRST to free margin, then sell the BUY leg
+            if pos.get("legs", 1) == 2 and pos.get("sell_symbol"):
+                sell_tok = pos.get("sell_token") or self._lookup_nfo_token(pos["sell_symbol"])
+                if sell_tok:
+                    angel_live_broker.place_order(LiveOrderRequest(
+                        symbol=pos["sell_symbol"],
+                        token=sell_tok,
+                        exchange="NFO",
+                        transaction_type="BUY",
+                        order_type="MARKET",
+                        product_type="INTRADAY",
+                        price=0.0,
+                        quantity=qty,
+                        strategy_tag="FNOEXIT",
+                    ))
+            buy_tok = pos.get("buy_token") or self._lookup_nfo_token(pos["buy_symbol"])
+            if buy_tok:
+                rev_side = "SELL" if pos["direction"] == "BUY" else "BUY"
+                angel_live_broker.place_order(LiveOrderRequest(
+                    symbol=pos["buy_symbol"],
+                    token=buy_tok,
+                    exchange="NFO",
+                    transaction_type=rev_side,
+                    order_type="MARKET",
+                    product_type="INTRADAY",
+                    price=0.0,
+                    quantity=qty,
+                    strategy_tag="FNOEXIT",
+                ))
 
         px = float(exit_price if exit_price is not None else pos["current_price"])
         if pos["direction"] == "BUY":
@@ -642,6 +803,7 @@ class FnoEngine:
             "lock_reason": self.lock_reason,
             "auto_trade_active": self.auto_trade_active,
             "last_auto_message": self.last_auto_message,
+            "execution_mode": self._effective_execution_mode(),
         }
 
     def trigger_auto_trade(self, index_name: str = "NIFTY", max_loss_inr: Optional[float] = None, profit_target_inr: Optional[float] = None) -> Dict[str, Any]:

@@ -242,8 +242,12 @@ export const FnoWorkspace: React.FC<FnoWorkspaceProps> = ({
             <div>
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-sm sm:text-base font-bold text-white">F&O OPTIONS AI AUTO-TRADE</h2>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-purple-500/15 text-purple-300 border border-purple-500/30">
-                  DEBIT SPREADS • LOW LOSS
+                <span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${
+                  (fnoSummary?.execution_mode || 'LIVE') === 'LIVE'
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                    : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                }`}>
+                  {(fnoSummary?.execution_mode || 'LIVE') === 'LIVE' ? '● LIVE ANGEL ONE DEMAT' : 'PAPER MODE'}
                 </span>
                 {fnoSummary?.locked_for_day && (
                   <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30 flex items-center gap-1">
@@ -258,6 +262,33 @@ export const FnoWorkspace: React.FC<FnoWorkspaceProps> = ({
           </div>
 
           <div className="flex items-center gap-2.5 flex-wrap">
+            <div className="flex items-center bg-[#0E121A] border border-[#232936] p-1 rounded-lg text-[11px]">
+              {(['LIVE', 'PAPER'] as const).map((m) => (
+                <button
+                  key={m}
+                  onClick={async () => {
+                    const parsedLoss = Math.max(100, Number(maxLossInput) || 1000);
+                    const parsedGoal = Math.max(0, Number(profitGoalInput) || 0);
+                    await api.setFnoRiskLimit({
+                      max_loss_inr: parsedLoss,
+                      profit_target_inr: parsedGoal,
+                      execution_mode: m,
+                    });
+                    await onRefreshFnoSummary();
+                  }}
+                  className={`px-2.5 py-1 rounded font-bold transition ${
+                    (fnoSummary?.execution_mode || 'LIVE') === m
+                      ? m === 'LIVE'
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-amber-600 text-white'
+                      : 'text-gray-400 hover:text-white'
+                  }`}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+
             <button
               onClick={handleToggleFnoAuto}
               disabled={Boolean(fnoSummary?.locked_for_day)}
