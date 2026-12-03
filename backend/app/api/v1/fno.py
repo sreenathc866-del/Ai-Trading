@@ -42,6 +42,7 @@ class FnoAutoTradeRequest(BaseModel):
     max_loss_inr: Optional[float] = None
     profit_target_inr: Optional[float] = None
     max_capital_inr: Optional[float] = None
+    allow_risky_day: bool = False
 
 
 @router.get("/chain")
@@ -127,6 +128,11 @@ async def exit_all_fno_positions():
     return fno_engine.exit_all_positions(reason="MANUAL_EXIT_ALL")
 
 
+@router.post("/approve-risk-day")
+async def approve_fno_risk_day():
+    return fno_engine.approve_risk_day()
+
+
 @router.post("/auto-trade")
 async def trigger_fno_auto_trade(req: Optional[FnoAutoTradeRequest] = None):
     try:
@@ -135,6 +141,7 @@ async def trigger_fno_auto_trade(req: Optional[FnoAutoTradeRequest] = None):
             max_loss_inr=req.max_loss_inr if req else None,
             profit_target_inr=req.profit_target_inr if req else None,
             max_capital_inr=req.max_capital_inr if req else None,
+            allow_risky_day=req.allow_risky_day if req else False,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

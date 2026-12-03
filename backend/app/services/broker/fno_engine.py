@@ -51,6 +51,7 @@ class FnoEngine:
         self.execution_mode: str = "LIVE"
         self._last_live_order_attempt_ts: float = 0.0
         self._last_sl_exit_ts: float = 0.0
+        self.approved_risk_date: Optional[str] = None
 
     def _lookup_nfo_token(self, symbol: str) -> str:
         target = symbol.upper().strip()
@@ -799,6 +800,49 @@ class FnoEngine:
         unrealized = sum(float(p.get("unrealized_pnl") or 0.0) for p in self.positions.values())
         self._update_lock_if_breached(realized + unrealized)
 
+    def get_day_risk_status(self, index_name: str = "NIFTY") -> Dict[str, Any]:
+        """Detects high-risk F&O days (Expiry Day, Big Gap/Move >=1%, or Opening/Closing Volatility)."""
+        now_ist = datetime.now(IST)
+        today_str = now_ist.strftime("%Y-%m-%d")
+        today_exp_fmt = now_ist.strftime("%d%b%Y").upper()
+
+        tags: List[str] = []
+        reasons: List[str] = []
+
+        expiries = self.get_expiries(index_name)
+        if expiries and expiries[0].upper() == today_exp_fmt:
+            tags.append("EXPIRY DAY")
+            reasons.append(f"Today ({today_exp_fmt}) is {index_name} Expiry Day — extreme theta decay & wild SL-hunting spikes.")
+
+        spot_info = self.get_spot_price(index_name)
+        pct_chg = abs(float(spot_info.get("percent_change") or 0.0))
+        if pct_chg >= 1.0:
+            tags.append("BIG MOVE / GAP")
+            reasons.append(f"{index_name} has moved {pct_chg:.2f}% today — high chance of sideways chop or IV crush.")
+
+        if now_ist.hour == 9 and 15 <= now_ist.minute < 30:
+            tags.append("OPENING 15M")
+            reasons.append("First 15 minutes (09:15–09:30 IST) have wide spreads and fake breakouts.")
+        elif now_ist.hour > 14 or (now_ist.hour == 14 and now_ist.minute >= 30):
+            tags.append("LATE SESSION")
+            reasons.append("After 2:30 PM IST — limited time for option targets before 3:10 PM square-off.")
+
+        is_high_risk = len(tags) > 0
+        approved_today = self.approved_risk_date == today_str
+
+        return {
+            "is_high_risk": is_high_risk,
+            "approved_today": approved_today,
+            "risk_tags": tags,
+            "reason": " ".join(reasons) if reasons else "Normal trading day.",
+            "date": today_str,
+        }
+
+    def approve_risk_day(self) -> Dict[str, Any]:
+        today_str = datetime.now(IST).strftime("%Y-%m-%d")
+        self.approved_risk_date = today_str
+        return self.get_day_risk_status()
+
     def get_summary(self) -> Dict[str, Any]:
         open_list = list(self.positions.values())
         realized = round(sum(float(h.get("realized_pnl") or 0.0) for h in self.history), 2)
@@ -825,6 +869,7 @@ class FnoEngine:
             "auto_trade_active": self.auto_trade_active,
             "last_auto_message": self.last_auto_message,
             "execution_mode": self._effective_execution_mode(),
+            "day_risk": self.get_day_risk_status(),
         }
 
     def trigger_auto_trade(
@@ -833,6 +878,7 @@ class FnoEngine:
         max_loss_inr: Optional[float] = None,
         profit_target_inr: Optional[float] = None,
         max_capital_inr: Optional[float] = None,
+        allow_risky_day: bool = False,
     ) -> Dict[str, Any]:
         if max_loss_inr and max_loss_inr > 0:
             self.max_loss_inr = float(max_loss_inr)
@@ -845,6 +891,17 @@ class FnoEngine:
         if self.locked_for_day:
             self.last_auto_message = self.lock_reason or "F&O trading locked for today."
             return {"status": "LOCKED", "message": self.last_auto_message, "executed_count": 0, "summary": self.get_summary()}
+
+        day_risk = self.get_day_risk_status(index_name)
+        if day_risk["is_high_risk"] and not day_risk["approved_today"] and not allow_risky_day:
+            self.last_auto_message = f"Approval required ({', '.join(day_risk['risk_tags'])}): {day_risk['reason']}"
+            return {
+                "status": "RISK_DAY_APPROVAL_REQUIRED",
+                "message": self.last_auto_message,
+                "executed_count": 0,
+                "day_risk": day_risk,
+                "summary": self.get_summary(),
+            }
 
         if (time.time() - self._last_sl_exit_ts) < 900.0:
             mins_left = max(1, int((900.0 - (time.time() - self._last_sl_exit_ts)) // 60) + 1)

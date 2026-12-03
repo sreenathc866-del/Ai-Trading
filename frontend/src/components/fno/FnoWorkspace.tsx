@@ -54,6 +54,11 @@ export const FnoWorkspace: React.FC<FnoWorkspaceProps> = ({
   });
   const [isTriggeringAuto, setIsTriggeringAuto] = useState(false);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
+  const [riskModal, setRiskModal] = useState<{
+    risk_tags: string[];
+    reason: string;
+    pendingAction: 'START_AUTO' | 'SCAN_ONCE';
+  } | null>(null);
   const [orderTabFilter, setOrderTabFilter] = useState<'ALL' | 'OPEN' | 'CLOSED'>('ALL');
 
   // Inline Single-Leg Option Order Ticket (when clicking Buy/Sell in Option Chain)
@@ -140,7 +145,7 @@ export const FnoWorkspace: React.FC<FnoWorkspaceProps> = ({
     return () => clearInterval(timer);
   }, [isAutoRunning, fnoSummary?.locked_for_day, selectedIndex]);
 
-  const handleTriggerFnoAuto = async () => {
+  const handleTriggerFnoAuto = async (allowRiskyDay: boolean = false) => {
     if (isTriggeringAuto) return;
     setIsTriggeringAuto(true);
     try {
@@ -152,7 +157,19 @@ export const FnoWorkspace: React.FC<FnoWorkspaceProps> = ({
         max_loss_inr: parsedLoss,
         profit_target_inr: parsedGoal,
         max_capital_inr: parsedCap,
+        allow_risky_day: allowRiskyDay,
       });
+      if (res.status === 'RISK_DAY_APPROVAL_REQUIRED') {
+        setIsAutoRunning(false);
+        localStorage.setItem('fno_auto_trade_running', 'false');
+        const dr = (res as any).day_risk || fnoSummary?.day_risk;
+        setRiskModal({
+          risk_tags: dr?.risk_tags || ['HIGH RISK DAY'],
+          reason: dr?.reason || res.message,
+          pendingAction: 'SCAN_ONCE',
+        });
+        return;
+      }
       setActionMsg(res.message);
       if (res.summary?.locked_for_day) {
         setIsAutoRunning(false);
@@ -172,12 +189,32 @@ export const FnoWorkspace: React.FC<FnoWorkspaceProps> = ({
       return;
     }
     const next = !isAutoRunning;
+    if (next && fnoSummary?.day_risk?.is_high_risk && !fnoSummary?.day_risk?.approved_today) {
+      setRiskModal({
+        risk_tags: fnoSummary.day_risk.risk_tags,
+        reason: fnoSummary.day_risk.reason,
+        pendingAction: 'START_AUTO',
+      });
+      return;
+    }
     setIsAutoRunning(next);
     localStorage.setItem('fno_auto_trade_running', String(next));
     await applyRiskLimits(next);
     if (next) {
       await handleTriggerFnoAuto();
     }
+  };
+
+  const handleApproveRiskDay = async () => {
+    const pending = riskModal?.pendingAction || 'START_AUTO';
+    setRiskModal(null);
+    await api.approveFnoRiskDay();
+    if (pending === 'START_AUTO') {
+      setIsAutoRunning(true);
+      localStorage.setItem('fno_auto_trade_running', 'true');
+      await applyRiskLimits(true);
+    }
+    await handleTriggerFnoAuto(true);
   };
 
   const handleTakeSpread = async () => {
@@ -240,6 +277,59 @@ export const FnoWorkspace: React.FC<FnoWorkspaceProps> = ({
 
   return (
     <div className="space-y-5">
+      {/* CENTERED HIGH-RISK F&O DAY APPROVAL ALERT BOX */}
+      {riskModal && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-[#151922] border border-amber-500/50 rounded-2xl p-5 sm:p-6 shadow-2xl shadow-amber-950/40 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 rounded-xl bg-amber-500/15 text-amber-400 border border-amber-500/30 shrink-0">
+                <ShieldAlert className="w-6 h-6" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-base font-extrabold text-white tracking-tight">
+                  HIGH-RISK F&amp;O DAY DETECTED
+                </h3>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {riskModal.risk_tags.map((tag) => (
+                    <span
+                      key={tag}
+                      className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30"
+                    >
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <p className="text-xs sm:text-sm text-gray-300 leading-relaxed bg-[#0E121A] border border-[#232936] rounded-xl p-3.5">
+              {riskModal.reason}
+              <span className="block mt-2 text-amber-300 font-semibold">
+                Do you still want to allow F&amp;O Auto-Trade today?
+              </span>
+            </p>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+              <button
+                onClick={() => {
+                  setRiskModal(null);
+                  setActionMsg('Skipped F&O Auto-Trade today due to high-risk day warning.');
+                }}
+                className="w-full py-2.5 px-3 rounded-xl bg-[#1E2430] hover:bg-gray-700 text-gray-200 font-bold text-xs transition border border-[#2A3244]"
+              >
+                Ignore &amp; Skip Today
+              </button>
+              <button
+                onClick={handleApproveRiskDay}
+                className="w-full py-2.5 px-3 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs transition shadow-lg shadow-amber-600/25"
+              >
+                Yes, Proceed Anyway
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* 1. SEPARATE F&O AI AUTO-TRADE & CUSTOM MAX LOSS (₹) CARD */}
       <div className="bg-[#151922] border border-purple-500/30 rounded-xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-[#232936] pb-4">
@@ -311,7 +401,7 @@ export const FnoWorkspace: React.FC<FnoWorkspaceProps> = ({
             </button>
 
             <button
-              onClick={handleTriggerFnoAuto}
+              onClick={() => handleTriggerFnoAuto()}
               disabled={isTriggeringAuto || Boolean(fnoSummary?.locked_for_day)}
               className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#0E121A] hover:bg-gray-800 border border-[#232936] text-xs font-semibold text-gray-200 transition disabled:opacity-50"
             >

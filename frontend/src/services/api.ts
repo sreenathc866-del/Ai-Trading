@@ -405,7 +405,11 @@ export const api = {
     });
   },
 
-  async triggerFnoAutoTrade(params?: { index_name?: string; max_loss_inr?: number; profit_target_inr?: number; max_capital_inr?: number }) {
+  async approveFnoRiskDay() {
+    return fetchJson(`${BASE_URL}/fno/approve-risk-day`, { method: "POST" });
+  },
+
+  async triggerFnoAutoTrade(params?: { index_name?: string; max_loss_inr?: number; profit_target_inr?: number; max_capital_inr?: number; allow_risky_day?: boolean }) {
     return fetchJson<{ status: string; message: string; executed_count: number; summary: FnoSummary }>(`${BASE_URL}/fno/auto-trade`, {
       method: "POST",
       body: JSON.stringify(params || {})
