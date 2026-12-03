@@ -288,6 +288,7 @@ export const api = {
     max_acceptable_loss?: number;
     max_loss_type?: 'AMOUNT' | 'PERCENT';
     profit_target?: number;
+    max_capital?: number;
   }): Promise<{
     status: string;
     message: string;
@@ -351,7 +352,7 @@ export const api = {
     return fetchJson<FnoSummary>(`${BASE_URL}/fno/summary`);
   },
 
-  async setFnoRiskLimit(params: { max_loss_inr: number; profit_target_inr?: number; auto_trade_active?: boolean; execution_mode?: "LIVE" | "PAPER" }): Promise<FnoSummary> {
+  async setFnoRiskLimit(params: { max_loss_inr: number; profit_target_inr?: number; auto_trade_active?: boolean; execution_mode?: "LIVE" | "PAPER"; max_capital_inr?: number }): Promise<FnoSummary> {
     return fetchJson<FnoSummary>(`${BASE_URL}/fno/risk-limit`, {
       method: "POST",
       body: JSON.stringify(params)
@@ -404,7 +405,7 @@ export const api = {
     });
   },
 
-  async triggerFnoAutoTrade(params?: { index_name?: string; max_loss_inr?: number; profit_target_inr?: number }) {
+  async triggerFnoAutoTrade(params?: { index_name?: string; max_loss_inr?: number; profit_target_inr?: number; max_capital_inr?: number }) {
     return fetchJson<{ status: string; message: string; executed_count: number; summary: FnoSummary }>(`${BASE_URL}/fno/auto-trade`, {
       method: "POST",
       body: JSON.stringify(params || {})

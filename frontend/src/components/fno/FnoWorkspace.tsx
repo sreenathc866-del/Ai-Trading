@@ -45,6 +45,9 @@ export const FnoWorkspace: React.FC<FnoWorkspaceProps> = ({
   const [profitGoalInput, setProfitGoalInput] = useState<string>(() => {
     return localStorage.getItem('fno_custom_profit_goal_inr') || '1500';
   });
+  const [maxCapitalInput, setMaxCapitalInput] = useState<string>(() => {
+    return localStorage.getItem('fno_custom_max_capital_inr') || '12000';
+  });
 
   const [isAutoRunning, setIsAutoRunning] = useState<boolean>(() => {
     return localStorage.getItem('fno_auto_trade_running') === 'true';
@@ -102,16 +105,19 @@ export const FnoWorkspace: React.FC<FnoWorkspaceProps> = ({
     return () => { active = false; };
   }, [selectedIndex, chartTimeframe]);
 
-  // Sync user-typed Max Loss immediately when changed or blurred
+  // Sync user-typed Max Loss & Max Capital immediately when changed or blurred
   const applyRiskLimits = async (nextAutoState?: boolean) => {
     const parsedLoss = Math.max(100, Number(maxLossInput) || 1000);
     const parsedGoal = Math.max(0, Number(profitGoalInput) || 0);
+    const parsedCap = Math.max(0, Number(maxCapitalInput) || 0);
     localStorage.setItem('fno_custom_max_loss_inr', String(parsedLoss));
     localStorage.setItem('fno_custom_profit_goal_inr', String(parsedGoal));
+    localStorage.setItem('fno_custom_max_capital_inr', String(parsedCap));
     try {
       await api.setFnoRiskLimit({
         max_loss_inr: parsedLoss,
         profit_target_inr: parsedGoal,
+        max_capital_inr: parsedCap,
         auto_trade_active: nextAutoState,
       });
       await onRefreshFnoSummary();
@@ -140,10 +146,12 @@ export const FnoWorkspace: React.FC<FnoWorkspaceProps> = ({
     try {
       const parsedLoss = Math.max(100, Number(maxLossInput) || 1000);
       const parsedGoal = Math.max(0, Number(profitGoalInput) || 0);
+      const parsedCap = Math.max(0, Number(maxCapitalInput) || 0);
       const res = await api.triggerFnoAutoTrade({
         index_name: selectedIndex,
         max_loss_inr: parsedLoss,
         profit_target_inr: parsedGoal,
+        max_capital_inr: parsedCap,
       });
       setActionMsg(res.message);
       if (res.summary?.locked_for_day) {
@@ -313,8 +321,8 @@ export const FnoWorkspace: React.FC<FnoWorkspaceProps> = ({
           </div>
         </div>
 
-        {/* Custom Typed Max Loss (₹) + Profit Goal (₹) + Live F&O M2M */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        {/* Custom Typed Max Loss (₹) + Profit Goal (₹) + Max Capital (₹) + Live F&O M2M */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           <div className="bg-[#0E121A] border border-rose-500/30 rounded-lg p-3">
             <label className="text-[10px] font-bold uppercase text-rose-400 flex items-center gap-1 mb-1">
               <ShieldAlert className="w-3.5 h-3.5" /> Type Your F&O Max Loss (₹)
@@ -361,6 +369,32 @@ export const FnoWorkspace: React.FC<FnoWorkspaceProps> = ({
               />
             </div>
             <p className="text-[10px] text-gray-500 mt-1">Auto-locks profit when reached</p>
+          </div>
+
+          <div className="bg-[#0E121A] border border-blue-500/30 rounded-lg p-3">
+            <label className="text-[10px] font-bold uppercase text-blue-400 flex items-center gap-1 mb-1">
+              💰 Max Capital for F&amp;O (₹)
+            </label>
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-bold text-gray-400">₹</span>
+              <input
+                type="number"
+                min={0}
+                step={1000}
+                value={maxCapitalInput}
+                onChange={(e) => setMaxCapitalInput(e.target.value)}
+                onBlur={() => applyRiskLimits()}
+                className="w-full bg-[#151922] border border-[#2A3244] focus:border-blue-500 rounded px-2.5 py-1 text-sm font-mono font-bold text-white outline-none"
+                placeholder="12000"
+              />
+              <button
+                onClick={() => applyRiskLimits()}
+                className="px-2.5 py-1 rounded bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 text-[11px] font-bold"
+              >
+                Set
+              </button>
+            </div>
+            <p className="text-[10px] text-gray-500 mt-1">0 = Full Demat Balance</p>
           </div>
 
           <div className="bg-[#0E121A] border border-[#232936] rounded-lg p-3">

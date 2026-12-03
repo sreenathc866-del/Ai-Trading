@@ -38,9 +38,10 @@ class FnoEngine:
         self.positions: Dict[str, Dict[str, Any]] = {}
         self.history: List[Dict[str, Any]] = []
 
-        # User-typed Custom Max Loss & Profit Target for F&O
+        # User-typed Custom Max Loss, Profit Target & Max Capital for F&O
         self.max_loss_inr: float = 1000.0
         self.profit_target_inr: float = 1500.0
+        self.max_capital_inr: float = 0.0  # 0 = use full available Demat balance
         self.locked_for_day: bool = False
         self.lock_reason: Optional[str] = None
         self.auto_trade_active: bool = False
@@ -49,6 +50,7 @@ class FnoEngine:
         # Execution Mode: "LIVE" (real Angel One NFO orders) or "PAPER" (simulated with live quotes)
         self.execution_mode: str = "LIVE"
         self._last_live_order_attempt_ts: float = 0.0
+        self._last_sl_exit_ts: float = 0.0
 
     def _lookup_nfo_token(self, symbol: str) -> str:
         target = symbol.upper().strip()
@@ -391,11 +393,14 @@ class FnoEngine:
         profit_target_inr: Optional[float] = None,
         auto_trade_active: Optional[bool] = None,
         execution_mode: Optional[str] = None,
+        max_capital_inr: Optional[float] = None,
     ) -> Dict[str, Any]:
         if max_loss_inr > 0:
             self.max_loss_inr = float(max_loss_inr)
         if profit_target_inr is not None and profit_target_inr >= 0:
             self.profit_target_inr = float(profit_target_inr)
+        if max_capital_inr is not None and max_capital_inr >= 0:
+            self.max_capital_inr = float(max_capital_inr)
         if execution_mode and execution_mode.upper() in ("LIVE", "PAPER"):
             self.execution_mode = execution_mode.upper()
         if auto_trade_active is not None:
@@ -696,6 +701,8 @@ class FnoEngine:
         pos["unrealized_pnl"] = 0.0
         pos["exit_reason"] = reason
         pos["closed_at"] = datetime.utcnow().isoformat()
+        if "STOP_LOSS" in reason.upper():
+            self._last_sl_exit_ts = time.time()
         self.history.insert(0, dict(pos))
         del self.positions[pos_id]
         return pos
@@ -812,6 +819,7 @@ class FnoEngine:
             "win_rate": round((wins / total) * 100.0, 2) if total > 0 else 0.0,
             "max_loss_inr": self.max_loss_inr,
             "profit_target_inr": self.profit_target_inr,
+            "max_capital_inr": self.max_capital_inr,
             "locked_for_day": self.locked_for_day,
             "lock_reason": self.lock_reason,
             "auto_trade_active": self.auto_trade_active,
@@ -819,16 +827,29 @@ class FnoEngine:
             "execution_mode": self._effective_execution_mode(),
         }
 
-    def trigger_auto_trade(self, index_name: str = "NIFTY", max_loss_inr: Optional[float] = None, profit_target_inr: Optional[float] = None) -> Dict[str, Any]:
+    def trigger_auto_trade(
+        self,
+        index_name: str = "NIFTY",
+        max_loss_inr: Optional[float] = None,
+        profit_target_inr: Optional[float] = None,
+        max_capital_inr: Optional[float] = None,
+    ) -> Dict[str, Any]:
         if max_loss_inr and max_loss_inr > 0:
             self.max_loss_inr = float(max_loss_inr)
         if profit_target_inr and profit_target_inr > 0:
             self.profit_target_inr = float(profit_target_inr)
+        if max_capital_inr is not None and max_capital_inr >= 0:
+            self.max_capital_inr = float(max_capital_inr)
 
         self.monitor_positions()
         if self.locked_for_day:
             self.last_auto_message = self.lock_reason or "F&O trading locked for today."
             return {"status": "LOCKED", "message": self.last_auto_message, "executed_count": 0, "summary": self.get_summary()}
+
+        if (time.time() - self._last_sl_exit_ts) < 900.0:
+            mins_left = max(1, int((900.0 - (time.time() - self._last_sl_exit_ts)) // 60) + 1)
+            self.last_auto_message = f"15-min post-SL cooldown active ({mins_left}m left) to avoid choppy re-entry."
+            return {"status": "SL_COOLDOWN", "message": self.last_auto_message, "executed_count": 0, "summary": self.get_summary()}
 
         total_today = len(self.positions) + len(self.history)
         if total_today >= self.max_trades_per_day:
@@ -852,6 +873,10 @@ class FnoEngine:
                 available_cash = float(funds.get("available_cash") or funds.get("net_balance") or 0.0)
             except Exception:
                 available_cash = 0.0
+        if self.max_capital_inr > 0:
+            open_fno_cost = sum(float(p["entry_price"]) * int(p["quantity"]) for p in self.positions.values())
+            fno_cap_remaining = max(0.0, self.max_capital_inr - open_fno_cost)
+            available_cash = min(available_cash, fno_cap_remaining) if is_live_exec else fno_cap_remaining
 
         self._last_live_order_attempt_ts = time.time()
 

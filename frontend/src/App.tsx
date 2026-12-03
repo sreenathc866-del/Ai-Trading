@@ -181,7 +181,7 @@ export const App: React.FC = () => {
     is_circuit_breaker_triggered: false,
     emergency_stop_active: false,
     open_positions_count: 0,
-    max_open_positions: 3,
+    max_open_positions: 6,
     can_open_new_trade: true,
     reasons: []
   });
@@ -982,7 +982,7 @@ export const App: React.FC = () => {
             </div>
             <p className="text-gray-500">Max Daily Loss: <span className="text-gray-300">{dailyLossLimitPct}% (₹{((portfolio.totalCapital * dailyLossLimitPct) / 100).toLocaleString('en-IN')})</span></p>
             <p className="text-gray-500">Per Trade Cap: <span className="text-gray-300">{riskPerTradePct}% (₹{((portfolio.totalCapital * riskPerTradePct) / 100).toLocaleString('en-IN')})</span></p>
-            <p className="text-gray-500">Open Slots: <span className="text-gray-300">{paperPositions.length} / 3</span></p>
+            <p className="text-gray-500">Open Slots: <span className="text-gray-300">{paperPositions.length} / {circuitBreaker.max_open_positions || 6}</span></p>
           </div>
         </aside>
 

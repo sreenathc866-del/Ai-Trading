@@ -171,6 +171,20 @@ async def trigger_market_open_auto_trade(req: Optional[AutoTradeTriggerRequest] 
     scan_results.sort(key=_sort_key, reverse=True)
 
     remaining_account_capital = real_balance if real_balance > 0 else 1000.0
+    if req and req.max_capital and req.max_capital > 0:
+        if broker_connected:
+            used_stock_margin = sum(
+                (p["entry_price"] * p["quantity"]) / 5.0
+                for p in active_live_positions
+                if p.get("exchange", "NSE") != "NFO"
+            )
+        else:
+            used_stock_margin = sum(
+                (p.entry_price * p.quantity) / 5.0
+                for p in paper_trading_engine.get_open_positions()
+            )
+        stock_cap_remaining = max(0.0, float(req.max_capital) - used_stock_margin)
+        remaining_account_capital = min(remaining_account_capital, stock_cap_remaining)
     broker_rejection_notes: List[str] = []
 
     # Track real open positions & committed stop-loss risk accurately

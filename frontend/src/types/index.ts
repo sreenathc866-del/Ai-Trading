@@ -409,6 +409,7 @@ export interface FnoSummary {
   win_rate: number;
   max_loss_inr: number;
   profit_target_inr: number;
+  max_capital_inr?: number;
   locked_for_day: boolean;
   lock_reason?: string | null;
   auto_trade_active: boolean;

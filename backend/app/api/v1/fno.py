@@ -11,6 +11,7 @@ class FnoRiskLimitRequest(BaseModel):
     profit_target_inr: Optional[float] = None
     auto_trade_active: Optional[bool] = None
     execution_mode: Optional[str] = None
+    max_capital_inr: Optional[float] = None
 
 
 class FnoSpreadOrderRequest(BaseModel):
@@ -40,6 +41,7 @@ class FnoAutoTradeRequest(BaseModel):
     index_name: str = "NIFTY"
     max_loss_inr: Optional[float] = None
     profit_target_inr: Optional[float] = None
+    max_capital_inr: Optional[float] = None
 
 
 @router.get("/chain")
@@ -71,6 +73,7 @@ async def set_fno_risk_limit(req: FnoRiskLimitRequest):
         profit_target_inr=req.profit_target_inr,
         auto_trade_active=req.auto_trade_active,
         execution_mode=req.execution_mode,
+        max_capital_inr=req.max_capital_inr,
     )
 
 
@@ -131,6 +134,7 @@ async def trigger_fno_auto_trade(req: Optional[FnoAutoTradeRequest] = None):
             index_name=req.index_name if req else "NIFTY",
             max_loss_inr=req.max_loss_inr if req else None,
             profit_target_inr=req.profit_target_inr if req else None,
+            max_capital_inr=req.max_capital_inr if req else None,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

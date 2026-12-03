@@ -36,7 +36,7 @@ interface MarketOpenAutoTradeProps {
 export const MarketOpenAutoTradeCard: React.FC<MarketOpenAutoTradeProps> = ({
   onTradeExecuted,
   openPositionsCount,
-  maxPositions = 3,
+  maxPositions = 6,
   isCircuitBreakerSafe = true,
   totalCapital = 0,
   todayRealizedPnl = 0,
@@ -73,6 +73,10 @@ export const MarketOpenAutoTradeCard: React.FC<MarketOpenAutoTradeProps> = ({
     const saved = localStorage.getItem('ai_auto_trade_profit_target');
     return saved ? Number(saved) : 1000; // default to ₹1,000 profit goal
   });
+  const [maxStockCapital, setMaxStockCapital] = useState<number>(() => {
+    const saved = localStorage.getItem('ai_auto_trade_max_capital');
+    return saved ? Number(saved) : 15000; // default ₹15,000 cap so F&O keeps separate capital
+  });
   const [customPct, setCustomPct] = useState<number>(0);
 
   const effectiveLossAmountInRupees = lossUnit === 'INR' 
@@ -100,6 +104,11 @@ export const MarketOpenAutoTradeCard: React.FC<MarketOpenAutoTradeProps> = ({
     localStorage.setItem('ai_auto_trade_profit_target', val.toString());
   };
 
+  const handleSetMaxStockCapital = (val: number) => {
+    setMaxStockCapital(val);
+    localStorage.setItem('ai_auto_trade_max_capital', val.toString());
+  };
+
   React.useEffect(() => {
     if (executionMode === 'AUTOMATIC' && !isRunning) {
       setIsRunning(true);
@@ -114,7 +123,8 @@ export const MarketOpenAutoTradeCard: React.FC<MarketOpenAutoTradeProps> = ({
       const res = await api.triggerAutoTrade({
         max_acceptable_loss: effectiveLossAmountInRupees,
         max_loss_type: 'AMOUNT',
-        profit_target: profitTargetAmount
+        profit_target: profitTargetAmount,
+        max_capital: maxStockCapital > 0 ? maxStockCapital : undefined
       });
 
       if (res.status === 'DAILY_PROFIT_TARGET_REACHED' || res.status === 'DAILY_LOSS_LIMIT_REACHED' || res.status === 'BLOCKED_BY_RISK_GUARD') {
@@ -470,6 +480,50 @@ export const MarketOpenAutoTradeCard: React.FC<MarketOpenAutoTradeProps> = ({
             <p className="text-[11px] text-gray-400 leading-tight">
               🎯 <strong>Greed Protection:</strong> When session profit touches <strong className="text-emerald-400 font-mono">+₹{profitTargetAmount.toLocaleString('en-IN')}</strong>, the AI will lock in gains and halt trading for the day.
             </p>
+          </div>
+
+          {/* Box 3: Max Capital Allocated to Stocks (Reserve remaining cash for F&O) */}
+          <div className="pt-3 border-t border-[#1E2430] space-y-2">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <span className="text-xs font-bold text-blue-400 flex items-center gap-1.5">
+                💰 MAX CAPITAL FOR STOCKS (₹) — LEAVE REST FOR F&amp;O
+              </span>
+              <span className="text-[10px] font-mono text-blue-300 bg-blue-500/10 px-2 py-0.5 rounded border border-blue-500/20">
+                {maxStockCapital > 0 ? `Capped at ₹${maxStockCapital.toLocaleString('en-IN')}` : 'Full Demat Balance'}
+              </span>
+            </div>
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+              <div className="relative flex-1">
+                <span className="absolute left-3 top-2.5 text-xs font-bold text-gray-500 font-mono">₹</span>
+                <input
+                  type="number"
+                  disabled={isRunning}
+                  min={0}
+                  step={1000}
+                  value={maxStockCapital === 0 ? '' : maxStockCapital}
+                  placeholder="0 = Full Balance"
+                  onChange={(e) => handleSetMaxStockCapital(parseFloat(e.target.value) || 0)}
+                  className="w-full bg-[#151922] border border-[#232936] focus:border-blue-500 rounded-lg pl-7 pr-3 py-2 text-white font-mono text-xs font-bold outline-none disabled:opacity-60"
+                />
+              </div>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {[5000, 10000, 15000, 20000].map((cap) => (
+                  <button
+                    key={cap}
+                    type="button"
+                    disabled={isRunning}
+                    onClick={() => handleSetMaxStockCapital(cap)}
+                    className={`px-2.5 py-1.5 rounded-lg text-xs font-mono font-bold transition border ${
+                      maxStockCapital === cap
+                        ? 'bg-blue-500/20 text-blue-300 border-blue-500/40'
+                        : 'bg-[#151922] text-gray-400 border-[#232936] hover:text-white'
+                    } disabled:opacity-50`}
+                  >
+                    ₹{(cap / 1000).toFixed(0)}k
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
 
           <p className="text-[11px] text-gray-400 leading-tight">

@@ -23,7 +23,7 @@ class RiskManagementEngine:
         self.risk_per_trade_pct: float = 0.5   # 0.5% max risk per trade
         self.max_daily_loss_pct: float = 2.0   # 2.0% max loss per day
         self.min_risk_reward_ratio: float = 2.0
-        self.max_open_positions: int = 3
+        self.max_open_positions: int = 6
         self.emergency_stop: bool = False
 
         # Session tracking state
