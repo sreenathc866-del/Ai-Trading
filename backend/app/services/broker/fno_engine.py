@@ -270,18 +270,19 @@ class FnoEngine:
         # Analyze underlying index trend using technical engine
         meta = get_symbol_meta(idx_key)
         trend = "NEUTRAL"
-        score = 65
+        score = 50
         reasons = []
         if meta:
             try:
                 df = angel_broker.get_historical_data(idx_key, meta["token"], meta["exchange"], interval="FIFTEEN_MINUTE")
-                tech = technical_engine.analyze(idx_key, df)
-                trend = tech.technical_bias
-                score = int(tech.alignment_score)
-                reasons = tech.technical_reasons[:3]
+                tech = technical_engine.analyze_stock(idx_key, df)
+                trend = str(tech.get("technical_bias", "NEUTRAL"))
+                score = int(tech.get("alignment_score", 50))
+                reasons = list(tech.get("technical_reasons", []))[:3]
             except Exception as e:
-                logger.debug(f"Index tech analysis fallback: {e}")
+                logger.warning(f"Index tech analysis fallback for {idx_key}: {e}")
 
+        conviction = score if trend == "BULLISH" else (100 - score) if trend == "BEARISH" else score
         direction = "BULLISH" if trend == "BULLISH" else "BEARISH" if trend == "BEARISH" else "BULLISH"
         spread_type = "BULL_CALL_SPREAD" if direction == "BULLISH" else "BEAR_PUT_SPREAD"
         opt_type = "CE" if direction == "BULLISH" else "PE"
@@ -312,7 +313,7 @@ class FnoEngine:
         max_loss_inr = round((sl_pts * lot_size) + charges, 2)
         target_profit_inr = round((tgt_pts * lot_size) - charges, 2)
 
-        actionable = trend in ("BULLISH", "BEARISH") and score >= 68
+        actionable = trend in ("BULLISH", "BEARISH") and conviction >= 60
 
         return {
             "index": idx,
@@ -320,7 +321,7 @@ class FnoEngine:
             "lot_size": lot_size,
             "spot": chain["spot"],
             "trend": trend,
-            "setup_score": score,
+            "setup_score": conviction,
             "actionable": actionable,
             "strategy_name": spread_type,
             "title": f"{'Bull Call Spread' if spread_type == 'BULL_CALL_SPREAD' else 'Bear Put Spread'} ({idx} {chain['expiry']})",

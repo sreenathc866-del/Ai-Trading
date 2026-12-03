@@ -254,7 +254,7 @@ class AngelOneBroker(BaseBroker):
             "ICICIBANK": {"ltp": 1288.75, "open": 1294.00, "high": 1298.50, "low": 1284.00, "close": 1292.25, "volume": 4320000},
             "SBIN": {"ltp": 824.60, "open": 820.00, "high": 829.00, "low": 818.50, "close": 819.30, "volume": 9150000},
             "BHARTIARTL": {"ltp": 1625.30, "open": 1610.00, "high": 1632.00, "low": 1605.00, "close": 1606.90, "volume": 2780000},
-            "ITC": {"ltp": 478.25, "open": 480.50, "high": 482.00, "low": 476.50, "close": 480.10, "volume": 6430000},
+            "ITC": {"ltp": 302.00, "open": 304.00, "high": 305.50, "low": 299.50, "close": 303.50, "volume": 6430000},
             "LT": {"ltp": 3680.00, "open": 3710.00, "high": 3725.00, "low": 3665.00, "close": 3702.50, "volume": 1450000},
             "TATAMOTORS": {"ltp": 812.40, "open": 820.00, "high": 822.50, "low": 808.00, "close": 818.60, "volume": 7890000},
             "KOTAKBANK": {"ltp": 1765.80, "open": 1758.00, "high": 1772.00, "low": 1752.00, "close": 1758.60, "volume": 2150000},

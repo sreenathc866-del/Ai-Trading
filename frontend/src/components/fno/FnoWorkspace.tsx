@@ -353,13 +353,13 @@ export const FnoWorkspace: React.FC<FnoWorkspaceProps> = ({
           </div>
         </div>
 
-        {(fnoSummary?.lock_reason || actionMsg) && (
+        {(fnoSummary?.lock_reason || actionMsg || fnoSummary?.last_auto_message) && (
           <div className={`p-3 rounded-lg text-xs border ${
             fnoSummary?.locked_for_day
               ? 'bg-rose-950/40 border-rose-700/60 text-rose-200'
               : 'bg-blue-950/30 border-blue-800/50 text-blue-200'
           }`}>
-            {fnoSummary?.lock_reason || actionMsg}
+            {fnoSummary?.lock_reason || actionMsg || fnoSummary?.last_auto_message}
           </div>
         )}
       </div>
