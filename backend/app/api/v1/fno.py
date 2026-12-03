@@ -126,8 +126,13 @@ async def exit_all_fno_positions():
 
 @router.post("/auto-trade")
 async def trigger_fno_auto_trade(req: Optional[FnoAutoTradeRequest] = None):
-    return fno_engine.trigger_auto_trade(
-        index_name=req.index_name if req else "NIFTY",
-        max_loss_inr=req.max_loss_inr if req else None,
-        profit_target_inr=req.profit_target_inr if req else None,
-    )
+    try:
+        return fno_engine.trigger_auto_trade(
+            index_name=req.index_name if req else "NIFTY",
+            max_loss_inr=req.max_loss_inr if req else None,
+            profit_target_inr=req.profit_target_inr if req else None,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"F&O execution error: {e}")

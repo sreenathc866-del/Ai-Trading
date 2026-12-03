@@ -456,6 +456,8 @@ class FnoEngine:
                 product_type="INTRADAY",
                 price=net_entry_premium,
                 quantity=qty,
+                stop_loss=stop_loss_premium,
+                target=target_premium,
                 strategy_tag="FNOSPREAD",
             ))
             time.sleep(0.8)
@@ -474,6 +476,8 @@ class FnoEngine:
                 product_type="INTRADAY",
                 price=0.0,
                 quantity=qty,
+                stop_loss=0.0,
+                target=0.0,
                 strategy_tag="FNOSPREAD",
             ))
             time.sleep(0.8)
@@ -490,6 +494,8 @@ class FnoEngine:
                         product_type="INTRADAY",
                         price=0.0,
                         quantity=qty,
+                        stop_loss=0.0,
+                        target=0.0,
                         strategy_tag="FNOROLLBACK",
                     ))
                 except Exception:
@@ -579,6 +585,8 @@ class FnoEngine:
                 product_type="INTRADAY",
                 price=entry_price,
                 quantity=qty,
+                stop_loss=stop_loss,
+                target=target,
                 strategy_tag="FNOSINGLE",
             ))
             time.sleep(0.8)
@@ -649,6 +657,8 @@ class FnoEngine:
                         product_type="INTRADAY",
                         price=0.0,
                         quantity=qty,
+                        stop_loss=0.0,
+                        target=0.0,
                         strategy_tag="FNOEXIT",
                     ))
             buy_tok = pos.get("buy_token") or self._lookup_nfo_token(pos["buy_symbol"])
@@ -663,6 +673,8 @@ class FnoEngine:
                     product_type="INTRADAY",
                     price=0.0,
                     quantity=qty,
+                    stop_loss=0.0,
+                    target=0.0,
                     strategy_tag="FNOEXIT",
                 ))
 

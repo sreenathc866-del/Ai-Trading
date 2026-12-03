@@ -263,7 +263,7 @@ class AngelOneBroker(BaseBroker):
         meta = stock_profiles.get(symbol.upper(), {"ltp": 1000.0, "open": 995.0, "high": 1010.0, "low": 990.0, "close": 998.0, "volume": 2000000})
 
         # Subtle live tick oscillation simulating continuous market updates
-        import time, math
+        import math
         t = time.time()
         jitter = 0.0003 * math.sin(t * 1.8 + (hash(symbol) % 37))
         ltp = round(meta["ltp"] * (1.0 + jitter), 2)
