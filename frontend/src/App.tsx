@@ -141,6 +141,7 @@ export const App: React.FC = () => {
   const [candles, setCandles] = useState<Candle[]>([]);
   const [filterTrend, setFilterTrend] = useState<string>("ALL");
   const [isScanning, setIsScanning] = useState<boolean>(false);
+  const [isRefreshingAll, setIsRefreshingAll] = useState<boolean>(false);
   const [technicalAnalysis, setTechnicalAnalysis] = useState<TechnicalAnalysisResponse | null>(null);
   const [aiSignal, setAiSignal] = useState<AISignalEvaluation | null>(null);
   const [selectedAiProvider, setSelectedAiProvider] = useState<"gemini" | "openai">("gemini");
@@ -396,6 +397,32 @@ export const App: React.FC = () => {
       } catch (_) { }
     }, 30000);
     return () => clearInterval(fundsInterval);
+  }, [isAuthenticated]);
+
+  const handleManualRefreshAll = async () => {
+    if (isRefreshingAll) return;
+    setIsRefreshingAll(true);
+    try {
+      await Promise.all([
+        api.getMarketOverview().then(o => o && setMarket(o)).catch(() => {}),
+        api.getBrokerFunds().then(f => f && setFunds(f)).catch(() => {}),
+        api.getPaperTradingSummary().then(s => {
+          if (s?.open_positions) setPaperPositions(s.open_positions);
+        }).catch(() => {}),
+        refreshFnoSummary(),
+      ]);
+    } finally {
+      setIsRefreshingAll(false);
+    }
+  };
+
+  // Auto-refresh live data every 20 seconds without locking the screen
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const auto20s = setInterval(() => {
+      handleManualRefreshAll();
+    }, 20000);
+    return () => clearInterval(auto20s);
   }, [isAuthenticated]);
 
   // Load Real Technical Diagnostics, Candles & AI Signals for Selected Symbol & Timeframe
@@ -817,6 +844,16 @@ export const App: React.FC = () => {
             <span className="sm:hidden text-[10px]">{circuitBreaker.emergency_stop_active ? 'HALTED' : 'KILL'}</span>
           </button>
           
+          <button
+            onClick={handleManualRefreshAll}
+            disabled={isRefreshingAll}
+            className="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-md text-xs font-semibold text-blue-300 hover:text-white bg-blue-600/15 hover:bg-blue-600/30 border border-blue-500/30 transition shrink-0 disabled:opacity-50"
+            title="Refresh Live Data (Auto-refreshes every 20s)"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingAll ? 'animate-spin' : ''}`} />
+            <span className="hidden sm:inline">Refresh</span>
+          </button>
+
           <button
             onClick={handleLockTerminal}
             className="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-md text-xs font-semibold text-slate-300 hover:text-white bg-white/5 hover:bg-white/10 border border-white/10 transition shrink-0"

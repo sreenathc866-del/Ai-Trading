@@ -91,6 +91,10 @@ export const FnoWorkspace: React.FC<FnoWorkspaceProps> = ({
 
   useEffect(() => {
     loadFnoMarketData(selectedIndex, selectedExpiry || undefined);
+    const refresh20s = setInterval(() => {
+      loadFnoMarketData(selectedIndex, selectedExpiry || undefined);
+    }, 20000);
+    return () => clearInterval(refresh20s);
   }, [selectedIndex, selectedExpiry]);
 
   useEffect(() => {
@@ -141,7 +145,7 @@ export const FnoWorkspace: React.FC<FnoWorkspaceProps> = ({
     }
     const timer = setInterval(() => {
       handleTriggerFnoAuto();
-    }, 60000);
+    }, 20000);
     return () => clearInterval(timer);
   }, [isAutoRunning, fnoSummary?.locked_for_day, selectedIndex]);
 

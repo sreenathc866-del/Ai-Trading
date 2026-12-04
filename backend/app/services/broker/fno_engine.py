@@ -45,7 +45,7 @@ class FnoEngine:
         self.locked_for_day: bool = False
         self.lock_reason: Optional[str] = None
         self.auto_trade_active: bool = False
-        self.max_trades_per_day: int = 2
+        self.max_trades_per_day: int = 5
         self.last_auto_message: str = ""
         # Execution Mode: "LIVE" (real Angel One NFO orders) or "PAPER" (simulated with live quotes)
         self.execution_mode: str = "LIVE"
@@ -771,6 +771,21 @@ class FnoEngine:
             denom = max(1.0, pos["entry_price"] * pos["quantity"])
             pos["unrealized_pnl_pct"] = round((net_pnl / denom) * 100.0, 2)
 
+            # 3-Step Trailing Profit Lock: ratchet SL up as profit grows so winners never turn red
+            if pos["direction"] == "BUY":
+                lock_inr = 0.0
+                if net_pnl >= 750.0:
+                    lock_inr = 600.0
+                elif net_pnl >= 500.0:
+                    lock_inr = 350.0
+                elif net_pnl >= 300.0:
+                    lock_inr = 150.0
+                if lock_inr > 0.0:
+                    charges_buf = float(pos.get("brokerage_cost") or 60.0)
+                    lock_sl = round(pos["entry_price"] + ((lock_inr + charges_buf) / max(1, int(pos["quantity"]))), 2)
+                    if lock_sl > float(pos.get("stop_loss") or 0.0):
+                        pos["stop_loss"] = lock_sl
+
     def monitor_positions(self) -> None:
         """Updates live LTP, checks 15:10 IST auto-exit, SL/Target, and custom rupee Max Loss auto-lock."""
         self._refresh_open_position_prices()
@@ -958,8 +973,10 @@ class FnoEngine:
 
             _, chosen_leg, _ = candidates[0]
             entry_px = float(chosen_leg["ltp"])
-            sl_pts = round(max(6.0, min(entry_px * 0.18, 550.0 / lot_size)), 2)
-            tgt_pts = round(max(sl_pts * 2.0, 1250.0 / lot_size), 2)
+            sl_pts = round(max(5.0, min(entry_px * 0.15, 450.0 / lot_size)), 2)
+            # Normal setups (score < 95) book realistic ₹400 scalp; 95%+ A+ setups hold for ₹650+
+            target_inr = 650.0 if int(signal.get("setup_score", 0)) >= 95 else 400.0
+            tgt_pts = round(max(sl_pts * 0.9, target_inr / lot_size), 2)
             sl_px = round(max(1.0, entry_px - sl_pts), 2)
             tgt_px = round(entry_px + tgt_pts, 2)
 

@@ -18,6 +18,10 @@ RULES THAT MUST NEVER BE BROKEN:
 3. This is INTRADAY NSE equity trading (same-day square-off before 3:15 PM). Keep Stop-Loss tight (0.35% to 0.60% from entry) and Target realistic & achievable intraday (0.75% to 1.25% from entry, with 1:2 Risk-Reward Ratio). NEVER set unrealistic 5%-10% targets.
 4. Explain specific technical chart reasons (e.g., higher highs, EMA bounce, volume breakout, candlestick pattern) and explicit INVALIDATION CONDITIONS that cancel the trade.
 5. Setup Quality Score is an integer from 0 to 100 based on confluence (90-100: Exceptional, 80-89: Good, 70-79: Watchlist, <70: No Trade).
+6. 3-STEP GOLDEN RULE (MUST PASS ALL 3 BEFORE BUY/SELL):
+   - Step 1 (Pattern): Look for clean Doji (needs next candle confirmation), Hammer (at support), Bullish/Bearish Engulfing, Morning Star (3-candle bottom), Shooting Star (at resistance), or Chart Patterns (Ascending/Descending Triangle, Flag, Wedge, Double Top/Bottom, Head & Shoulders).
+   - Step 2 (Volume): Pattern/breakout must have above-average volume (volume > vol_sma_20). Low volume = trap -> return NO_TRADE.
+   - Step 3 (Location & SL): Must sit at key Support/Resistance aligned with the bigger trend. Place SL just beyond the pattern wick/far side.
 
 Return ONLY valid JSON matching this exact structure:
 {
