@@ -600,7 +600,7 @@ class AngelOneLiveBroker(BaseBroker):
             return {"status": "ALREADY_EXITING", "symbol": base_sym, "message": f"Square-off already in progress for {base_sym}."}
 
         meta = NSE_STOCKS_REGISTRY.get(base_sym)
-        resolved_symbol = f"{base_sym}-EQ" if not symbol.upper().endswith("-EQ") else symbol.upper()
+        resolved_symbol = base_sym if exchange.upper() == "NFO" else (f"{base_sym}-EQ" if not symbol.upper().endswith("-EQ") else symbol.upper())
         resolved_token = str(token) if (token and str(token) != "0") else (str(meta["token"]) if meta else "")
         if not resolved_token:
             raise ValueError(f"Missing symbol token to square off {symbol}.")

@@ -274,7 +274,7 @@ async def trigger_market_open_auto_trade(req: Optional[AutoTradeTriggerRequest] 
                 evaluations.append(eval_entry)
                 continue
             available_slots = max(1, risk_engine.max_open_positions - current_open_count)
-            per_trade_risk_budget = min(remaining_loss_budget / available_slots, remaining_loss_budget)
+            per_trade_risk_budget = min(remaining_loss_budget / min(available_slots, 3), remaining_loss_budget)
 
             # Derive sizing capital from user's loss budget so risk per trade matches per_trade_risk_budget
             effective_capital = (per_trade_risk_budget / (risk_engine.risk_per_trade_pct / 100.0)) if per_trade_risk_budget > 0 else 500000.0
@@ -343,7 +343,7 @@ async def trigger_market_open_auto_trade(req: Optional[AutoTradeTriggerRequest] 
                 stop_loss=eval_res.stop_loss,
                 target=eval_res.target,
                 quantity=sizing.quantity,
-                min_net_profit=100.0,
+                min_net_profit=40.0,
                 min_net_rr=1.2,
             )
             if not viability["viable"]:
