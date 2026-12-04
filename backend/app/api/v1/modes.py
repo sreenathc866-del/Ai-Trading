@@ -104,18 +104,7 @@ async def trigger_market_open_auto_trade(req: Optional[AutoTradeTriggerRequest] 
 
     current_day_loss = abs(min(current_day_pnl, 0.0))
 
-    # 1. Daily Profit Target reached check (Greed protection: locks gains and halts new risk)
-    if req and req.profit_target and req.profit_target > 0 and current_day_pnl >= req.profit_target:
-        return {
-            "status": "DAILY_PROFIT_TARGET_REACHED",
-            "message": f"🎉 Daily profit target of +₹{req.profit_target:,.2f} reached! (Real Session P&L: +₹{current_day_pnl:,.2f}). Profits locked for today. Auto-trade halted to prevent giving gains back.",
-            "reasons": [f"Target achieved (+₹{current_day_pnl:,.2f} >= +₹{req.profit_target:,.2f}). Trading session finished successfully."],
-            "executed_count": 0,
-            "executed": [],
-            "profit_target": req.profit_target
-        }
-
-    # 2. Daily Loss Limit check
+    # 1. Daily Loss Limit check (Profit never blocks taking new trades; only Max Loss halts trading)
     if current_day_loss >= max_loss_amount:
         if broker_connected and active_live_positions:
             angel_live_broker.square_off_all_positions(reason="DAILY_LOSS_LIMIT_REACHED")

@@ -381,12 +381,6 @@ class FnoEngine:
             self.locked_for_day = True
             self.auto_trade_active = False
             self.lock_reason = f"F&O Max Loss limit ₹{self.max_loss_inr:,.0f} reached (Loss: ₹{current_loss:,.2f}). F&O trading locked for today."
-        elif self.profit_target_inr > 0 and total_m2m >= self.profit_target_inr:
-            if any(p["status"] == "OPEN" for p in self.positions.values()):
-                self.exit_all_positions(reason="FNO_PROFIT_TARGET_HIT")
-            self.locked_for_day = True
-            self.auto_trade_active = False
-            self.lock_reason = f"F&O Daily Profit Goal +₹{self.profit_target_inr:,.0f} achieved! Gains locked."
 
     def set_risk_limits(
         self,
@@ -407,13 +401,12 @@ class FnoEngine:
         if auto_trade_active is not None:
             self.auto_trade_active = bool(auto_trade_active) and not self.locked_for_day
 
-        # Re-evaluate lock immediately against current P&L
+        # Re-evaluate lock immediately against current P&L (only Max Loss locks trading; profit never blocks)
         summary = self.get_summary()
         total_m2m = summary["today_realized_pnl"] + summary["unrealized_pnl"]
         if self.max_loss_inr > 0 and abs(min(total_m2m, 0.0)) < self.max_loss_inr:
-            if self.lock_reason and "Max Loss" in self.lock_reason:
-                self.locked_for_day = False
-                self.lock_reason = None
+            self.locked_for_day = False
+            self.lock_reason = None
         else:
             self._update_lock_if_breached(total_m2m)
 
@@ -671,7 +664,7 @@ class FnoEngine:
             buy_tok = pos.get("buy_token") or self._lookup_nfo_token(pos["buy_symbol"])
             if buy_tok:
                 rev_side = "SELL" if pos["direction"] == "BUY" else "BUY"
-                angel_live_broker.place_order(LiveOrderRequest(
+                exit_res = angel_live_broker.place_order(LiveOrderRequest(
                     symbol=pos["buy_symbol"],
                     token=buy_tok,
                     exchange="NFO",
@@ -684,6 +677,12 @@ class FnoEngine:
                     target=0.0,
                     strategy_tag="FNOEXIT",
                 ))
+                if pos.get("legs", 1) == 1:
+                    time.sleep(0.6)
+                    exit_chk = angel_live_broker.get_order_status(exit_res.order_id)
+                    real_exit = float(exit_chk.get("average_price") or 0.0)
+                    if real_exit > 0:
+                        exit_price = real_exit
 
         px = float(exit_price if exit_price is not None else pos["current_price"])
         if pos["direction"] == "BUY":
