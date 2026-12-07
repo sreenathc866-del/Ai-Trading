@@ -869,8 +869,13 @@ class FnoEngine:
         if self._effective_execution_mode() == "LIVE":
             try:
                 live_book = angel_live_broker.get_live_positions_structured()
-                nfo_open = [p for p in live_book.get("open_positions", []) if str(p.get("exchange", "")).upper() == "NFO"]
-                nfo_closed = [p for p in live_book.get("closed_positions", []) if str(p.get("exchange", "")).upper() == "NFO"]
+                def _is_nfo(p: Dict[str, Any]) -> bool:
+                    ex = str(p.get("exchange", "")).upper()
+                    tsym = str(p.get("tradingsymbol") or p.get("symbol") or "").upper()
+                    return ex == "NFO" or tsym.endswith("CE") or tsym.endswith("PE") or "FUT" in tsym
+
+                nfo_open = [p for p in live_book.get("open_positions", []) if _is_nfo(p)]
+                nfo_closed = [p for p in live_book.get("closed_positions", []) if _is_nfo(p)]
                 nfo_open_syms = {str(p.get("tradingsymbol", "")).upper() for p in nfo_open}
                 nfo_closed_map = {str(p.get("tradingsymbol", "")).upper(): p for p in nfo_closed}
 
