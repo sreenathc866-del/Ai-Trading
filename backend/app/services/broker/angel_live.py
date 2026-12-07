@@ -266,11 +266,12 @@ class AngelOneLiveBroker(BaseBroker):
         Executes order routing to Angel One SmartAPI with pre-trade risk verification,
         SEBI order tagging, and duplicate order prevention.
         """
-        # Step 1: Pre-Trade Risk Verification
-        cb = risk_engine.check_circuit_breakers()
-        if not cb.can_open_new_trade:
-            reasons = "; ".join(cb.reasons)
-            raise ValueError(f"Order rejected by Risk Engine: {reasons}")
+        # Step 1: Pre-Trade Risk Verification (Stocks uses risk_engine; NFO uses fno_engine's independent limits)
+        if req.exchange.upper() != "NFO":
+            cb = risk_engine.check_circuit_breakers()
+            if not cb.can_open_new_trade:
+                reasons = "; ".join(cb.reasons)
+                raise ValueError(f"Order rejected by Risk Engine: {reasons}")
 
         # Step 2: Prevent Duplicate Orders (Within 10 seconds for same symbol/side)
         for ord_info in self.submitted_order_ids.values():
