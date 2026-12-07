@@ -891,15 +891,93 @@ class FnoEngine:
                             del self.positions[pid]
 
                 open_list = list(self.positions.values())
+                closed_list = list(self.history)
+
+                # Ensure all Angel One NFO closed/open trades appear even after server restart
+                existing_open_syms = {str(p.get("buy_symbol", "")).upper() for p in open_list}
+                for o in nfo_open:
+                    tsym = str(o.get("tradingsymbol", "")).upper()
+                    if tsym not in existing_open_syms:
+                        qty = int(o.get("quantity") or 65)
+                        lot_sz = 30 if "BANKNIFTY" in tsym else 65
+                        open_list.append({
+                            "id": o.get("id", f"LIVE_{tsym}"),
+                            "symbol": tsym,
+                            "underlying": "BANKNIFTY" if "BANKNIFTY" in tsym else "NIFTY",
+                            "expiry": "",
+                            "buy_symbol": tsym,
+                            "sell_symbol": None,
+                            "direction": o.get("direction", "BUY"),
+                            "lots": max(1, qty // lot_sz),
+                            "lot_size": lot_sz,
+                            "quantity": qty,
+                            "legs": 1,
+                            "entry_price": float(o.get("entry_price") or 0.0),
+                            "current_price": float(o.get("current_price") or 0.0),
+                            "stop_loss": float(o.get("stop_loss") or 0.0),
+                            "target": float(o.get("target") or 0.0),
+                            "unrealized_pnl": float(o.get("unrealized_pnl") or 0.0),
+                            "unrealized_pnl_pct": float(o.get("unrealized_pnl_pct") or 0.0),
+                            "brokerage_cost": 0.0,
+                            "status": "OPEN",
+                            "segment": "FNO",
+                            "strategy_name": "ANGEL_ONE_LIVE",
+                            "exit_price": None,
+                            "realized_pnl": None,
+                            "exit_reason": None,
+                            "opened_at": datetime.utcnow().isoformat(),
+                            "closed_at": None,
+                        })
+
+                existing_closed_syms = {str(c.get("buy_symbol", "")).upper() for c in closed_list}
+                for c in nfo_closed:
+                    tsym = str(c.get("tradingsymbol", "")).upper()
+                    if tsym not in existing_closed_syms:
+                        qty = int(c.get("quantity") or 65)
+                        lot_sz = 30 if "BANKNIFTY" in tsym else 65
+                        closed_list.append({
+                            "id": c.get("id", f"CLOSED_{tsym}"),
+                            "symbol": tsym,
+                            "underlying": "BANKNIFTY" if "BANKNIFTY" in tsym else "NIFTY",
+                            "expiry": "",
+                            "buy_symbol": tsym,
+                            "sell_symbol": None,
+                            "direction": c.get("direction", "BUY"),
+                            "lots": max(1, qty // lot_sz),
+                            "lot_size": lot_sz,
+                            "quantity": qty,
+                            "legs": 1,
+                            "entry_price": float(c.get("entry_price") or 0.0),
+                            "current_price": float(c.get("current_price") or 0.0),
+                            "stop_loss": 0.0,
+                            "target": 0.0,
+                            "unrealized_pnl": 0.0,
+                            "unrealized_pnl_pct": 0.0,
+                            "brokerage_cost": 0.0,
+                            "status": "CLOSED",
+                            "segment": "FNO",
+                            "strategy_name": "ANGEL_ONE_LIVE",
+                            "exit_price": float(c.get("exit_price") or c.get("current_price") or 0.0),
+                            "realized_pnl": float(c.get("realized_pnl") or 0.0),
+                            "exit_reason": "ANGEL_ONE_CLOSED",
+                            "opened_at": datetime.utcnow().isoformat(),
+                            "closed_at": datetime.utcnow().isoformat(),
+                        })
+
                 if nfo_open or nfo_closed:
                     realized = round(sum(float(p.get("realized_pnl") or 0.0) for p in nfo_closed), 2)
                     unrealized = round(sum(float(p.get("unrealized_pnl") or 0.0) for p in nfo_open), 2)
+                    wins = sum(1 for c in closed_list if float(c.get("realized_pnl") or 0.0) > 0)
+                    losses = sum(1 for c in closed_list if float(c.get("realized_pnl") or 0.0) <= 0)
+                    total = len(closed_list)
             except Exception:
-                pass
+                closed_list = list(self.history)
+        else:
+            closed_list = list(self.history)
 
         return {
             "open_positions": open_list,
-            "closed_trades": self.history,
+            "closed_trades": closed_list,
             "today_realized_pnl": realized,
             "unrealized_pnl": unrealized,
             "total_m2m": round(realized + unrealized, 2),
