@@ -898,29 +898,37 @@ class FnoEngine:
                 open_list = list(self.positions.values())
                 closed_list = list(self.history)
 
-                # Ensure all Angel One NFO closed/open trades appear even after server restart
+                # Ensure all Angel One NFO open trades are registered in self.positions so 1s SL/Target monitor tracks them
                 existing_open_syms = {str(p.get("buy_symbol", "")).upper() for p in open_list}
                 for o in nfo_open:
                     tsym = str(o.get("tradingsymbol", "")).upper()
                     if tsym not in existing_open_syms:
                         qty = int(o.get("quantity") or 65)
                         lot_sz = 30 if "BANKNIFTY" in tsym else 65
-                        open_list.append({
-                            "id": o.get("id", f"LIVE_{tsym}"),
+                        entry_px = float(o.get("entry_price") or 0.0)
+                        curr_px = float(o.get("current_price") or entry_px)
+                        sl_pts = round(max(4.0, min(entry_px * 0.15, 450.0 / max(1, qty))), 2)
+                        tgt_pts = round(400.0 / max(1, qty), 2)
+                        pid = o.get("id", f"LIVEFNO_{tsym}")
+                        rec = {
+                            "id": pid,
                             "symbol": tsym,
                             "underlying": "BANKNIFTY" if "BANKNIFTY" in tsym else "NIFTY",
                             "expiry": "",
                             "buy_symbol": tsym,
                             "sell_symbol": None,
+                            "buy_token": str(o.get("token") or self._lookup_nfo_token(tsym)),
+                            "sell_token": None,
+                            "is_live": True,
                             "direction": o.get("direction", "BUY"),
                             "lots": max(1, qty // lot_sz),
                             "lot_size": lot_sz,
                             "quantity": qty,
                             "legs": 1,
-                            "entry_price": float(o.get("entry_price") or 0.0),
-                            "current_price": float(o.get("current_price") or 0.0),
-                            "stop_loss": float(o.get("stop_loss") or 0.0),
-                            "target": float(o.get("target") or 0.0),
+                            "entry_price": entry_px,
+                            "current_price": curr_px,
+                            "stop_loss": round(max(1.0, entry_px - sl_pts), 2),
+                            "target": round(entry_px + tgt_pts, 2),
                             "unrealized_pnl": float(o.get("unrealized_pnl") or 0.0),
                             "unrealized_pnl_pct": float(o.get("unrealized_pnl_pct") or 0.0),
                             "brokerage_cost": 0.0,
@@ -932,7 +940,9 @@ class FnoEngine:
                             "exit_reason": None,
                             "opened_at": datetime.utcnow().isoformat(),
                             "closed_at": None,
-                        })
+                        }
+                        self.positions[pid] = rec
+                        open_list.append(rec)
 
                 existing_closed_syms = {str(c.get("buy_symbol", "")).upper() for c in closed_list}
                 for c in nfo_closed:
