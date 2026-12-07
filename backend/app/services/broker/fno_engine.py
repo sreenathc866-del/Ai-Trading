@@ -460,7 +460,7 @@ class FnoEngine:
                 target=target_premium,
                 strategy_tag="FNOSPREAD",
             ))
-            time.sleep(0.8)
+            time.sleep(0.3)
             buy_chk = angel_live_broker.get_order_status(buy_res.order_id)
             if buy_chk.get("is_rejected"):
                 raise ValueError(f"Angel One RMS rejected BUY {buy_symbol}: {buy_chk.get('text') or 'Insufficient margin'}")
@@ -589,7 +589,7 @@ class FnoEngine:
                 target=target,
                 strategy_tag="FNOSINGLE",
             ))
-            time.sleep(0.8)
+            time.sleep(0.3)
             chk = angel_live_broker.get_order_status(res.order_id)
             if chk.get("is_rejected"):
                 raise ValueError(f"Angel One RMS rejected {symbol}: {chk.get('text') or 'Insufficient margin'}")
@@ -678,7 +678,7 @@ class FnoEngine:
                     strategy_tag="FNOEXIT",
                 ))
                 if pos.get("legs", 1) == 1:
-                    time.sleep(0.6)
+                    time.sleep(0.3)
                     exit_chk = angel_live_broker.get_order_status(exit_res.order_id)
                     real_exit = float(exit_chk.get("average_price") or 0.0)
                     if real_exit > 0:
@@ -864,6 +864,18 @@ class FnoEngine:
         wins = sum(1 for h in self.history if float(h.get("realized_pnl") or 0.0) > 0)
         losses = sum(1 for h in self.history if float(h.get("realized_pnl") or 0.0) <= 0)
         total = len(self.history)
+
+        # When LIVE & Angel One connected, sync F&O realized/unrealized P&L directly with Angel One NFO book
+        if self._effective_execution_mode() == "LIVE":
+            try:
+                live_book = angel_live_broker.get_live_positions_structured()
+                nfo_open = [p for p in live_book.get("open_positions", []) if str(p.get("exchange", "")).upper() == "NFO"]
+                nfo_closed = [p for p in live_book.get("closed_positions", []) if str(p.get("exchange", "")).upper() == "NFO"]
+                if nfo_open or nfo_closed:
+                    realized = round(sum(float(p.get("realized_pnl") or 0.0) for p in nfo_closed), 2)
+                    unrealized = round(sum(float(p.get("unrealized_pnl") or 0.0) for p in nfo_open), 2)
+            except Exception:
+                pass
 
         return {
             "open_positions": open_list,

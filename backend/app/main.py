@@ -38,7 +38,7 @@ async def lifespan(app: FastAPI):
         from app.services.broker.angel_live import angel_live_broker
         while True:
             try:
-                await asyncio.sleep(2)
+                await asyncio.sleep(1 if fno_engine.positions else 3)
                 if fno_engine.positions:
                     await asyncio.to_thread(fno_engine.monitor_positions)
                 if angel_live_broker.is_connected():
