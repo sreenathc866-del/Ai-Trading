@@ -381,7 +381,7 @@ export const App: React.FC = () => {
       } catch (e) {
         // quiet background refresh
       }
-    }, 2000);
+    }, 4000);
     return () => clearInterval(interval);
   }, [isAuthenticated]);
 

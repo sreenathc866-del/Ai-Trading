@@ -63,7 +63,6 @@ async def get_ai_spread_signal(
 
 @router.get("/summary")
 async def get_fno_summary():
-    fno_engine.monitor_positions()
     return fno_engine.get_summary()
 
 

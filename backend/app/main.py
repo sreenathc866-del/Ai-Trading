@@ -36,12 +36,14 @@ async def lifespan(app: FastAPI):
     async def _background_position_monitor():
         from app.services.broker.fno_engine import fno_engine
         from app.services.broker.angel_live import angel_live_broker
+        tick = 0
         while True:
             try:
-                await asyncio.sleep(1 if fno_engine.positions else 3)
+                await asyncio.sleep(2)
+                tick += 1
                 if fno_engine.positions:
                     await asyncio.to_thread(fno_engine.monitor_positions)
-                if angel_live_broker.is_connected():
+                if tick % 2 == 0 and angel_live_broker.is_connected():
                     await asyncio.to_thread(angel_live_broker.monitor_and_manage_live_positions)
             except asyncio.CancelledError:
                 break
