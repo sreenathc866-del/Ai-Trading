@@ -343,8 +343,8 @@ async def trigger_market_open_auto_trade(req: Optional[AutoTradeTriggerRequest] 
                 stop_loss=eval_res.stop_loss,
                 target=eval_res.target,
                 quantity=sizing.quantity,
-                min_net_profit=20.0,
-                min_net_rr=1.05,
+                min_net_profit=150.0,
+                min_net_rr=1.3,
             )
             if not viability["viable"]:
                 eval_entry["status"] = "CHARGES_FILTERED"
