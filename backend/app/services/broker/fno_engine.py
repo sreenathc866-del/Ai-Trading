@@ -1056,10 +1056,24 @@ class FnoEngine:
             self.last_auto_message = "Cooldown active (20s) to prevent duplicate Angel One orders."
             return {"status": "COOLDOWN", "message": self.last_auto_message, "executed_count": 0, "summary": self.get_summary()}
 
-        signal = self.get_ai_spread_signal(index_name)
-        if not signal["actionable"]:
-            self.last_auto_message = f"No clean {index_name} setup right now (Trend: {signal['trend']}, Score: {signal['setup_score']}/100)."
-            return {"status": "NO_SETUP", "message": self.last_auto_message, "executed_count": 0, "signal": signal, "summary": self.get_summary()}
+        # Scan BOTH NIFTY & BANKNIFTY and pick the highest-scoring actionable setup
+        candidates_signals = []
+        for idx in ("NIFTY", "BANKNIFTY"):
+            try:
+                sig = self.get_ai_spread_signal(idx)
+                candidates_signals.append(sig)
+            except Exception:
+                pass
+
+        actionable_signals = [s for s in candidates_signals if s.get("actionable")]
+        actionable_signals.sort(key=lambda s: int(s.get("setup_score", 0)), reverse=True)
+
+        if not actionable_signals:
+            summary_txt = ", ".join(f"{s['index']}: {s['trend']} ({s['setup_score']}/100)" for s in candidates_signals)
+            self.last_auto_message = f"No clean F&O setup right now ({summary_txt})."
+            return {"status": "NO_SETUP", "message": self.last_auto_message, "executed_count": 0, "summary": self.get_summary()}
+
+        signal = actionable_signals[0]
 
         is_live_exec = self._effective_execution_mode() == "LIVE"
         available_cash = 0.0
