@@ -865,12 +865,32 @@ class FnoEngine:
         losses = sum(1 for h in self.history if float(h.get("realized_pnl") or 0.0) <= 0)
         total = len(self.history)
 
-        # When LIVE & Angel One connected, sync F&O realized/unrealized P&L directly with Angel One NFO book
+        # When LIVE & Angel One connected, sync F&O open/closed status & P&L directly with Angel One NFO book
         if self._effective_execution_mode() == "LIVE":
             try:
                 live_book = angel_live_broker.get_live_positions_structured()
                 nfo_open = [p for p in live_book.get("open_positions", []) if str(p.get("exchange", "")).upper() == "NFO"]
                 nfo_closed = [p for p in live_book.get("closed_positions", []) if str(p.get("exchange", "")).upper() == "NFO"]
+                nfo_open_syms = {str(p.get("tradingsymbol", "")).upper() for p in nfo_open}
+                nfo_closed_map = {str(p.get("tradingsymbol", "")).upper(): p for p in nfo_closed}
+
+                # If a LIVE F&O position is already closed on Angel One, mark it closed here with exact Angel One P&L
+                for pid, pos in list(self.positions.items()):
+                    if pos.get("is_live") and pos.get("legs", 1) == 1:
+                        bsym = str(pos.get("buy_symbol", "")).upper()
+                        if bsym not in nfo_open_syms and bsym in nfo_closed_map:
+                            c = nfo_closed_map[bsym]
+                            pos["status"] = "CLOSED"
+                            pos["exit_price"] = float(c.get("exit_price") or pos["current_price"])
+                            pos["current_price"] = pos["exit_price"]
+                            pos["realized_pnl"] = float(c.get("realized_pnl") or 0.0)
+                            pos["unrealized_pnl"] = 0.0
+                            pos["exit_reason"] = "ANGEL_ONE_CLOSED"
+                            pos["closed_at"] = datetime.utcnow().isoformat()
+                            self.history.insert(0, dict(pos))
+                            del self.positions[pid]
+
+                open_list = list(self.positions.values())
                 if nfo_open or nfo_closed:
                     realized = round(sum(float(p.get("realized_pnl") or 0.0) for p in nfo_closed), 2)
                     unrealized = round(sum(float(p.get("unrealized_pnl") or 0.0) for p in nfo_open), 2)
