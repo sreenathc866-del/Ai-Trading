@@ -45,7 +45,7 @@ class FnoEngine:
         self.locked_for_day: bool = False
         self.lock_reason: Optional[str] = None
         self.auto_trade_active: bool = False
-        self.max_trades_per_day: int = 5
+        self.max_trades_per_day: int = 7
         self.last_auto_message: str = ""
         # Execution Mode: "LIVE" (real Angel One NFO orders) or "PAPER" (simulated with live quotes)
         self.execution_mode: str = "LIVE"

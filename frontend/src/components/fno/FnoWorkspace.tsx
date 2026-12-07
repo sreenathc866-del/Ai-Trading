@@ -507,7 +507,7 @@ export const FnoWorkspace: React.FC<FnoWorkspaceProps> = ({
               {(fnoSummary?.total_trades || 0) > 0 ? `${fnoSummary?.win_rate}%` : '--'}
             </span>
             <span className="text-[10px] text-gray-500">
-              {fnoSummary?.winning_trades || 0}W / {fnoSummary?.losing_trades || 0}L (Max 2 trades/day)
+              {fnoSummary?.winning_trades || 0}W / {fnoSummary?.losing_trades || 0}L (Max 7 trades/day)
             </span>
           </div>
         </div>
