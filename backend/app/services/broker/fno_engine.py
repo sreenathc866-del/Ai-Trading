@@ -1105,6 +1105,12 @@ class FnoEngine:
             sl_px = round(max(1.0, entry_px - sl_pts), 2)
             tgt_px = round(entry_px + tgt_pts, 2)
 
+            est_charges = calculate_fno_option_charges(entry_px, tgt_px, lot_size, legs=1)["total_charges"]
+            net_target_profit = round(((tgt_px - entry_px) * lot_size) - est_charges, 2)
+            if net_target_profit < 150.0:
+                self.last_auto_message = f"Skipped {chosen_leg['symbol']}: Net target profit ₹{net_target_profit:.0f} (after ₹{est_charges:.0f} charges) is below ₹150 minimum."
+                return {"status": "CHARGES_FILTERED", "message": self.last_auto_message, "executed_count": 0, "summary": self.get_summary()}
+
             pos = self.place_single_order(
                 symbol=chosen_leg["symbol"],
                 direction="BUY",
@@ -1117,6 +1123,10 @@ class FnoEngine:
             )
             self.last_auto_message = f"LIVE Option Buy: {pos['symbol']} (1 Lot={lot_size}) @ ₹{pos['entry_price']} | SL ₹{pos['stop_loss']} | Tgt ₹{pos['target']}"
             return {"status": "EXECUTED", "message": self.last_auto_message, "executed_count": 1, "position": pos, "summary": self.get_summary()}
+
+        if float(signal.get("reward_inr") or 0.0) < 150.0:
+            self.last_auto_message = f"Skipped {signal['title']}: Net target profit ₹{signal.get('reward_inr', 0):.0f} is below ₹150 minimum."
+            return {"status": "CHARGES_FILTERED", "message": self.last_auto_message, "executed_count": 0, "summary": self.get_summary()}
 
         pos = self.place_spread_order(
             index_name=signal["index"],
