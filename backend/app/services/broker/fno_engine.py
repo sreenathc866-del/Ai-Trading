@@ -774,12 +774,12 @@ class FnoEngine:
             # 3-Step Trailing Profit Lock: ratchet SL up as profit grows so winners never turn red
             if pos["direction"] == "BUY":
                 lock_inr = 0.0
-                if net_pnl >= 750.0:
-                    lock_inr = 600.0
-                elif net_pnl >= 500.0:
+                if net_pnl >= 450.0:
                     lock_inr = 350.0
                 elif net_pnl >= 300.0:
-                    lock_inr = 150.0
+                    lock_inr = 200.0
+                elif net_pnl >= 180.0:
+                    lock_inr = 90.0
                 if lock_inr > 0.0:
                     charges_buf = float(pos.get("brokerage_cost") or 60.0)
                     lock_sl = round(pos["entry_price"] + ((lock_inr + charges_buf) / max(1, int(pos["quantity"]))), 2)
@@ -907,8 +907,8 @@ class FnoEngine:
                         lot_sz = 30 if "BANKNIFTY" in tsym else 65
                         entry_px = float(o.get("entry_price") or 0.0)
                         curr_px = float(o.get("current_price") or entry_px)
-                        sl_pts = round(max(4.0, min(entry_px * 0.15, 450.0 / max(1, qty))), 2)
-                        tgt_pts = round(400.0 / max(1, qty), 2)
+                        sl_pts = round(max(2.5, min(entry_px * 0.10, 260.0 / max(1, qty))), 2)
+                        tgt_pts = round(300.0 / max(1, qty), 2)
                         pid = o.get("id", f"LIVEFNO_{tsym}")
                         rec = {
                             "id": pid,
@@ -1098,10 +1098,10 @@ class FnoEngine:
 
             _, chosen_leg, _ = candidates[0]
             entry_px = float(chosen_leg["ltp"])
-            sl_pts = round(max(5.0, min(entry_px * 0.15, 450.0 / lot_size)), 2)
-            # Normal setups (score < 95) book realistic ₹400 scalp; 95%+ A+ setups hold for ₹650+
-            target_inr = 650.0 if int(signal.get("setup_score", 0)) >= 95 else 400.0
-            tgt_pts = round(max(sl_pts * 0.9, target_inr / lot_size), 2)
+            sl_pts = round(max(2.5, min(entry_px * 0.10, 260.0 / lot_size)), 2)
+            # Normal setups (score < 95) book fast ₹300 scalp; 95%+ A+ setups hold for ₹500
+            target_inr = 500.0 if int(signal.get("setup_score", 0)) >= 95 else 300.0
+            tgt_pts = round(max(sl_pts * 1.1, target_inr / lot_size), 2)
             sl_px = round(max(1.0, entry_px - sl_pts), 2)
             tgt_px = round(entry_px + tgt_pts, 2)
 
