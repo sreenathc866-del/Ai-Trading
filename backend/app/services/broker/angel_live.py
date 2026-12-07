@@ -700,6 +700,8 @@ class AngelOneLiveBroker(BaseBroker):
         # 2. Per-position Trailing Stop-Loss & Target Exit
         exited_any = False
         for pos in open_positions:
+            if str(pos.get("exchange", "NSE")).upper() == "NFO":
+                continue  # F&O positions are managed by fno_engine, never by equity 0.35% SL
             sym = pos["symbol"]
             ltp = pos["current_price"]
             sl = pos["stop_loss"]
